@@ -1,0 +1,185 @@
+{
+ "context": {
+  "date": "2026-12-09T09:18:28+00:00",
+  "executable": "./build/usbf_bench",
+  "num_cpus": 4,
+  "mhz_per_cpu": 2300,
+  "cpu_scaling_enabled": false,
+  "caches": [
+   {
+    "type": "Data",
+    "level": 1,
+    "size": 49152,
+    "num_sharing": 1
+   },
+   {
+    "type": "Instruction",
+    "level": 1,
+    "size": 65536,
+    "num_sharing": 1
+   },
+   {
+    "type": "Unified",
+    "level": 2,
+    "size": 2097152,
+    "num_sharing": 1
+   },
+   {
+    "type": "Unified",
+    "level": 3,
+    "size": 528482304,
+    "num_sharing": 4
+   }
+  ],
+  "load_avg": [
+   0.480469,
+   0.0996094,
+   0.0322266
+  ],
+  "library_build_type": "debug"
+ },
+ "benchmarks": [
+  {
+   "name": "beamform/das/min_time:2.000/real_time",
+   "family_index": 0,
+   "per_family_instance_index": 0,
+   "run_name": "beamform/das/min_time:2.000/real_time",
+   "run_type": "iteration",
+   "repetitions": 1,
+   "repetition_index": 0,
+   "threads": 4.0,
+   "iterations": 9,
+   "real_time": 312.09232366666606,
+   "cpu_time": 305.87403022222225,
+   "time_unit": "ms",
+   "Mpix/s": 0.41997828866817316,
+   "samples/px": 1408.0
+  },
+  {
+   "name": "beamform/das_cf/min_time:2.000/real_time",
+   "family_index": 1,
+   "per_family_instance_index": 0,
+   "run_name": "beamform/das_cf/min_time:2.000/real_time",
+   "run_type": "iteration",
+   "repetitions": 1,
+   "repetition_index": 0,
+   "threads": 4.0,
+   "iterations": 9,
+   "real_time": 304.30283533333363,
+   "cpu_time": 295.1375191111112,
+   "time_unit": "ms",
+   "Mpix/s": 0.43072881610328606,
+   "samples/px": 1408.0
+  },
+  {
+   "name": "beamform/das_scf/min_time:2.000/real_time",
+   "family_index": 2,
+   "per_family_instance_index": 0,
+   "run_name": "beamform/das_scf/min_time:2.000/real_time",
+   "run_type": "iteration",
+   "repetitions": 1,
+   "repetition_index": 0,
+   "threads": 4.0,
+   "iterations": 9,
+   "real_time": 298.0520844444443,
+   "cpu_time": 287.92346066666664,
+   "time_unit": "ms",
+   "Mpix/s": 0.4397620645542953,
+   "samples/px": 1408.0
+  },
+  {
+   "name": "beamform/pdas/min_time:2.000/real_time",
+   "family_index": 3,
+   "per_family_instance_index": 0,
+   "run_name": "beamform/pdas/min_time:2.000/real_time",
+   "run_type": "iteration",
+   "repetitions": 1,
+   "repetition_index": 0,
+   "threads": 4.0,
+   "iterations": 9,
+   "real_time": 309.26555788888913,
+   "cpu_time": 305.26087766666683,
+   "time_unit": "ms",
+   "Mpix/s": 0.4238169969353349,
+   "samples/px": 1408.0
+  },
+  {
+   "name": "beamform/pdas3/min_time:2.000/real_time",
+   "family_index": 4,
+   "per_family_instance_index": 0,
+   "run_name": "beamform/pdas3/min_time:2.000/real_time",
+   "run_type": "iteration",
+   "repetitions": 1,
+   "repetition_index": 0,
+   "threads": 4.0,
+   "iterations": 9,
+   "real_time": 309.08772977777863,
+   "cpu_time": 308.33535511111126,
+   "time_unit": "ms",
+   "Mpix/s": 0.4240608324835003,
+   "samples/px": 1408.0
+  },
+  {
+   "name": "beamform/dmas/min_time:2.000/real_time",
+   "family_index": 5,
+   "per_family_instance_index": 0,
+   "run_name": "beamform/dmas/min_time:2.000/real_time",
+   "run_type": "iteration",
+   "repetitions": 1,
+   "repetition_index": 0,
+   "threads": 4.0,
+   "iterations": 9,
+   "real_time": 296.34886811111016,
+   "cpu_time": 295.2148278888889,
+   "time_unit": "ms",
+   "Mpix/s": 0.4422895246249334,
+   "samples/px": 1408.0
+  },
+  {
+   "name": "beamform/fdmas/min_time:2.000/real_time",
+   "family_index": 6,
+   "per_family_instance_index": 0,
+   "run_name": "beamform/fdmas/min_time:2.000/real_time",
+   "run_type": "iteration",
+   "repetitions": 1,
+   "repetition_index": 0,
+   "threads": 4.0,
+   "iterations": 9,
+   "real_time": 306.3327376666665,
+   "cpu_time": 302.44397911111105,
+   "time_unit": "ms",
+   "Mpix/s": 0.42787460784757825,
+   "samples/px": 1408.0
+  },
+  {
+   "name": "beamform_1thread/das/min_time:2.000/real_time",
+   "family_index": 7,
+   "per_family_instance_index": 0,
+   "run_name": "beamform_1thread/das/min_time:2.000/real_time",
+   "run_type": "iteration",
+   "repetitions": 1,
+   "repetition_index": 0,
+   "threads": 1.0,
+   "iterations": 3,
+   "real_time": 1209.0697843333326,
+   "cpu_time": 1201.8949796666677,
+   "time_unit": "ms",
+   "Mpix/s": 0.10840730758338454,
+   "samples/px": 1408.0
+  },
+  {
+   "name": "envelope/real_time",
+   "family_index": 8,
+   "per_family_instance_index": 0,
+   "run_name": "envelope/real_time",
+   "run_type": "iteration",
+   "repetitions": 1,
+   "repetition_index": 0,
+   "threads": 1,
+   "iterations": 67,
+   "real_time": 10.480723626865773,
+   "cpu_time": 10.417118850746263,
+   "time_unit": "ms"
+  }
+ ]
+}

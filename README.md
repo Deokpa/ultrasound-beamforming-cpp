@@ -40,12 +40,13 @@ plane-wave compounding, f-number-limited receive aperture and explicit speed-of-
 ## Optimization roadmap
 
 The current code is the **v0 baseline** (scalar, per-pixel time-of-flight, OpenMP over columns).
-Each step below is a separate pull request measured against v0 with Google Benchmark, and the
-speed-up chart is regenerated automatically.
+Each step below is a separate pull request measured against v0 with Google Benchmark
+(`bench/bench_beamform.cpp`, standard frame of 128 x 1024 pixels x 1408 delayed samples).
+Full numbers: [docs/benchmarks.md](docs/benchmarks.md).
 
 | Step | Change | Speed-up vs v0 |
 |---|---|---|
-| v0 | Naive scalar delay engine + OpenMP | 1.0× |
+| v0 | Naive scalar delay engine + OpenMP | 1.0× (DAS 312 ms/frame on 4 cores) |
 | v1 | Precomputed delay / apodization tables | – |
 | v2 | Structure-of-arrays layout, cache tiling | – |
 | v3 | AVX2 SIMD interpolation and combining | – |
@@ -83,13 +84,14 @@ annulus, Prakash et al. eq. 20), CNR on the log-compressed image and gCNR on the
 
 ## Build
 
-Requirements: CMake ≥ 3.20, a C++20 compiler, HDF5 (C library), optionally OpenMP. GoogleTest is
-used from the system or downloaded automatically.
+Requirements: CMake ≥ 3.20, a C++20 compiler, HDF5 (C library), optionally OpenMP. GoogleTest and
+Google Benchmark are used from the system or downloaded automatically.
 
 ```bash
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build --parallel
 ctest --test-dir build --output-on-failure
+./build/usbf_bench                      # Google Benchmark suite
 ```
 
 ## Usage

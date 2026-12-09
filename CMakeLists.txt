@@ -9,6 +9,7 @@ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
 endif()
 
 option(USBF_BUILD_TESTS "Build unit tests" ON)
+option(USBF_BUILD_BENCHMARKS "Build Google Benchmark suite" ON)
 option(USBF_SANITIZE "Build with address/undefined sanitizers" OFF)
 
 find_package(HDF5 REQUIRED COMPONENTS C)
@@ -68,4 +69,19 @@ if(USBF_BUILD_TESTS)
   target_link_libraries(usbf_tests PRIVATE usbf GTest::gtest_main)
   include(GoogleTest)
   gtest_discover_tests(usbf_tests)
+endif()
+
+if(USBF_BUILD_BENCHMARKS)
+  find_package(benchmark QUIET)
+  if(NOT benchmark_FOUND)
+    include(FetchContent)
+    FetchContent_Declare(googlebenchmark
+      URL https://github.com/google/benchmark/archive/refs/tags/v1.9.1.tar.gz
+      DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
+    set(BENCHMARK_ENABLE_TESTING OFF CACHE BOOL "" FORCE)
+    set(BENCHMARK_ENABLE_GTEST_TESTS OFF CACHE BOOL "" FORCE)
+    FetchContent_MakeAvailable(googlebenchmark)
+  endif()
+  add_executable(usbf_bench bench/bench_beamform.cpp)
+  target_link_libraries(usbf_bench PRIVATE usbf benchmark::benchmark)
 endif()
