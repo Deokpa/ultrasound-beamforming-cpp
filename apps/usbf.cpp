@@ -2,10 +2,13 @@
 //
 //   usbf simulate --phantom points|cyst --out data.h5 [--mode pw|pa] [--angles -10:2:10] [--snr 20]
 //   usbf run --in data.h5 --out results/<name> [--methods das,das_cf,...] [--fnum 1.5] [--dr 60]
+//   usbf fixedpoint --in data.h5 [--out table.md]      bit-width sweep of the fixed-point DAS
+//   usbf export-vectors --out dir                      FPGA test vectors for a small synthetic case
 //
 // `run` beamforms every method on the same grid, computes the envelope and the metrics and writes
 // <out>/images.h5 and <out>/metrics.json.
 #include "usbf/beamform.hpp"
+#include "usbf/fixed_point.hpp"
 #include "usbf/io.hpp"
 #include "usbf/metrics.hpp"
 #include "usbf/signal.hpp"
@@ -191,11 +194,83 @@ int cmd_run(const Args& a) {
     return 0;
 }
 
+Grid default_grid(const Acquisition& acq) {
+    double z_max = 0.0;
+    for (double z : acq.point_z) z_max = std::max(z_max, z + 5e-3);
+    if (z_max == 0.0) z_max = 40e-3;
+    const double half = 0.5 * acq.aperture_length();
+    return Grid::uniform(-half, half, acq.wavelength() / 3, 5e-3, z_max, acq.wavelength() / 16);
+}
+
+double mean_fwhm_mm(const Image& env, const Grid& grid, const Acquisition& acq) {
+    double sum = 0.0;
+    int n = 0;
+    for (std::size_t i = 0; i < acq.point_x.size(); ++i) {
+        const auto r = measure_psf(env, grid, acq.point_x[i], acq.point_z[i], 1e-3);
+        if (r.valid) { sum += r.fwhm_lateral; ++n; }
+    }
+    return n ? sum / n * 1e3 : NAN;
+}
+
+int cmd_fixedpoint(const Args& a) {
+    const Acquisition acq = io::read_acquisition(get(a, "in", "data.h5"));
+    const Grid grid = default_grid(acq);
+    const BeamformParams bp;
+    Image ref_rf = beamform(acq, grid, *make_combiner("das"), bp);
+    const Image ref_env = envelope(ref_rf);
+    const float ref_max = *std::max_element(ref_env.data.begin(), ref_env.data.end());
+    const double ref_fwhm = mean_fwhm_mm(ref_env, grid, acq);
+
+    std::vector<fx::FixedConfig> configs;
+    for (int b : {8, 10, 12, 14, 16}) configs.push_back({b, 4, 8, 24});
+    for (int f : {0, 1, 2, 3, 6}) configs.push_back({14, f, 8, 24});
+    for (int w : {4, 6, 10}) configs.push_back({14, 4, w, 24});
+    for (int o : {16, 20}) configs.push_back({14, 4, 8, o});
+    configs.push_back({12, 6, 8, 20}); // recommended FPGA configuration (see docs/fixed_point.md)
+
+    std::ostringstream md;
+    md << "| ADC bits | delay frac bits | apod bits | out bits | SQNR [dB] | max env. error [dB re peak] | "
+          "lateral FWHM [mm] (float " << json_num(ref_fwhm) << ") | saturations |\n|---|---|---|---|---|---|---|---|\n";
+    for (const auto& c : configs) {
+        const auto q = fx::quantize_rf(acq, c);
+        const auto r = fx::beamform_das_fixed(acq, q, grid, bp, c);
+        Image fx_rf(grid.nx(), grid.nz());
+        for (std::size_t i = 0; i < r.out_q.size(); ++i) fx_rf.data[i] = static_cast<float>(r.out_q[i] * r.to_float);
+        const Image fx_env = envelope(fx_rf);
+        double max_err = 0.0;
+        for (std::size_t i = 0; i < fx_env.data.size(); ++i)
+            max_err = std::max(max_err, static_cast<double>(std::abs(fx_env.data[i] - ref_env.data[i])));
+        char line[256];
+        std::snprintf(line, sizeof line, "| %d | %d | %d | %d | %.1f | %.1f | %.3f | %zu |\n", c.rf_bits,
+                      c.delay_frac_bits, c.apod_bits, c.out_bits, fx::sqnr_db(ref_rf.data, fx_rf.data),
+                      20.0 * std::log10(max_err / ref_max), mean_fwhm_mm(fx_env, grid, acq), r.saturations);
+        md << line;
+        std::cout << line << std::flush;
+    }
+    if (a.count("out")) std::ofstream(a.at("out")) << md.str();
+    return 0;
+}
+
+int cmd_export_vectors(const Args& a) {
+    SimParams p;
+    p.n_elem = 32;
+    p.angles_deg = {-4.0, 0.0, 4.0};
+    p.max_depth = 14e-3;
+    const Acquisition acq = simulate(point_phantom({0.5e-3}, {10e-3}), p);
+    const double l = acq.wavelength();
+    const Grid grid = Grid::uniform(-1e-3, 2e-3, l / 2, 9.5e-3, 10.5e-3, l / 8);
+    const fx::FixedConfig c;
+    fx::export_test_vectors(get(a, "out", "testvectors"), acq, fx::quantize_rf(acq, c), grid, BeamformParams{}, c);
+    std::cout << "exported " << grid.nx() << " x " << grid.nz() << " pixels, " << acq.n_tx << " tx, " << acq.n_elem
+              << " elements to " << get(a, "out", "testvectors") << "\n";
+    return 0;
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
     if (argc < 2) {
-        std::cerr << "usage: usbf simulate|run [--options]\n";
+        std::cerr << "usage: usbf simulate|run|fixedpoint|export-vectors [--options]\n";
         return 2;
     }
     try {
@@ -203,6 +278,8 @@ int main(int argc, char** argv) {
         const Args a = parse(argc, argv, 2);
         if (cmd == "simulate") return cmd_simulate(a);
         if (cmd == "run") return cmd_run(a);
+        if (cmd == "fixedpoint") return cmd_fixedpoint(a);
+        if (cmd == "export-vectors") return cmd_export_vectors(a);
         std::cerr << "unknown command: " << cmd << "\n";
         return 2;
     } catch (const std::exception& e) {

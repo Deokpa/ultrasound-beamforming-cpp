@@ -31,11 +31,20 @@ plane-wave compounding, f-number-limited receive aperture and explicit speed-of-
 | ✅ | DAS + sign coherence factor (SCF) | 19 |
 | ✅ | pDAS (p = 2, 3) | 7 |
 | ✅ | DMAS and filtered DMAS (F-DMAS, band-pass at 2 f0) | 8 |
+| ✅ | Bit-accurate fixed-point DAS (FPGA golden model, test-vector export) | 5 |
 | 🔜 | MV, EIGMV (subarray averaging, diagonal loading) | 9, 10 |
 | 🔜 | SLSC, GSC | 11, 12 |
 | 🔜 | SNRD weighting | 17 |
 | 🔜 | Fourier-domain (plane-wave f-k migration) | 14 |
 | 🔜 | UBP and TR (photoacoustic mode, k-Wave) | 6, 13 |
+
+## Fixed-point model (FPGA golden reference)
+
+A bit-accurate fixed-point DAS (`src/fixed_point.cpp`) defines the integer data path of an FPGA
+beamformer and exports test vectors for an RTL testbench. A bit-width study on Field II data shows
+that **delay resolution, not ADC width, limits accuracy** (≈ 6 dB SQNR per fractional delay bit;
+12 → 16 ADC bits adds 1.4 dB). Recommended: 12-bit ADC, 6 fractional delay bits, 8-bit
+apodization → 57.5 dB SQNR. Details: [docs/fixed_point.md](docs/fixed_point.md).
 
 ## Optimization roadmap
 

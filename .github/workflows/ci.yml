@@ -45,6 +45,12 @@ jobs:
           pip install h5py numpy matplotlib
       - name: Simulate, beamform, evaluate, plot
         run: scripts/run_all.sh synth
+      - name: Export FPGA test vectors
+        run: ./build/usbf export-vectors --out testvectors
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fpga-test-vectors
+          path: testvectors/
       - uses: actions/upload-artifact@v4
         with:
           name: synthetic-results
