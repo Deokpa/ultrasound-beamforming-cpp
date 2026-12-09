@@ -19,7 +19,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install dependencies
-        run: sudo apt-get update && sudo apt-get install -y libhdf5-dev libgtest-dev ninja-build libomp-dev
+        run: sudo apt-get update && sudo apt-get install -y libhdf5-dev libgtest-dev libbenchmark-dev ninja-build libomp-dev
       - name: Configure
         run: >
           cmake -S . -B build -G Ninja
@@ -29,6 +29,9 @@ jobs:
         run: cmake --build build
       - name: Test
         run: ctest --test-dir build --output-on-failure
+      - name: Benchmark smoke run
+        if: matrix.build == 'Release'
+        run: ./build/usbf_bench --benchmark_filter='envelope|beamform/das/' --benchmark_min_time=0.1s
 
   pipeline:
     name: Synthetic end-to-end run
@@ -38,7 +41,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Install dependencies
         run: |
-          sudo apt-get update && sudo apt-get install -y libhdf5-dev libgtest-dev
+          sudo apt-get update && sudo apt-get install -y libhdf5-dev libgtest-dev libbenchmark-dev
           pip install h5py numpy matplotlib
       - name: Simulate, beamform, evaluate, plot
         run: scripts/run_all.sh synth

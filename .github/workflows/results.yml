@@ -20,7 +20,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Install dependencies
         run: |
-          sudo apt-get update && sudo apt-get install -y libhdf5-dev libgtest-dev
+          sudo apt-get update && sudo apt-get install -y libhdf5-dev libgtest-dev libbenchmark-dev
           pip install h5py numpy matplotlib
       - name: Download Field II datasets
         env:
