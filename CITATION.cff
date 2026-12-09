@@ -1,0 +1,29 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite it and the original papers listed under references."
+title: "us-beamforming-cpp: C++ ultrasound beamforming comparison"
+authors:
+  - alias: Deokpa
+repository-code: "https://github.com/Deokpa/ultrasound-beamforming-cpp"
+license: MIT
+references:
+  - type: article
+    title: "Evaluation of 10 current image reconstruction algorithms for linear array photoacoustic imaging"
+    authors: [{family-names: Prakash, given-names: Ravi}, {family-names: Manwar, given-names: Rayyan}, {family-names: Avanaki, given-names: Kamran}]
+    journal: "Journal of Biophotonics"
+    volume: 17
+    issue: 3
+    year: 2024
+    doi: 10.1002/jbio.202300117
+  - type: article
+    title: "So you think you can DAS? A viewpoint on delay-and-sum beamforming"
+    authors: [{family-names: Perrot, given-names: Vincent}, {family-names: Polichetti, given-names: Maxime}, {family-names: Varray, given-names: François}, {family-names: Garcia, given-names: Damien}]
+    journal: "Ultrasonics"
+    volume: 111
+    year: 2021
+    doi: 10.1016/j.ultras.2020.106309
+  - type: article
+    title: "Field: A program for simulating ultrasound systems"
+    authors: [{family-names: Jensen, given-names: Jørgen Arendt}]
+    journal: "Medical & Biological Engineering & Computing"
+    volume: 34
+    year: 1996

@@ -1,0 +1,5 @@
+build/
+data/*.h5
+results/
+*.asv
+__pycache__/
