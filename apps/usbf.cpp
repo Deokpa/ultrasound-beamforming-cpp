@@ -1,0 +1,212 @@
+// usbf: command-line front end.
+//
+//   usbf simulate --phantom points|cyst --out data.h5 [--mode pw|pa] [--angles -10:2:10] [--snr 20]
+//   usbf run --in data.h5 --out results/<name> [--methods das,das_cf,...] [--fnum 1.5] [--dr 60]
+//
+// `run` beamforms every method on the same grid, computes the envelope and the metrics and writes
+// <out>/images.h5 and <out>/metrics.json.
+#include "usbf/beamform.hpp"
+#include "usbf/io.hpp"
+#include "usbf/metrics.hpp"
+#include "usbf/signal.hpp"
+#include "usbf/simulate.hpp"
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <map>
+#include <sstream>
+#include <string>
+#include <vector>
+
+using namespace usbf;
+
+namespace {
+
+using Args = std::map<std::string, std::string>;
+
+Args parse(int argc, char** argv, int first) {
+    Args a;
+    for (int i = first; i < argc; ++i) {
+        std::string k = argv[i];
+        if (k.rfind("--", 0) != 0) throw std::invalid_argument("unexpected argument: " + k);
+        k = k.substr(2);
+        a[k] = (i + 1 < argc && std::string(argv[i + 1]).rfind("--", 0) != 0) ? argv[++i] : "1";
+    }
+    return a;
+}
+
+std::string get(const Args& a, const std::string& k, const std::string& def) {
+    const auto it = a.find(k);
+    return it == a.end() ? def : it->second;
+}
+
+std::vector<std::string> split(const std::string& s, char sep) {
+    std::vector<std::string> out;
+    std::stringstream ss(s);
+    for (std::string item; std::getline(ss, item, sep);)
+        if (!item.empty()) out.push_back(item);
+    return out;
+}
+
+// "a:step:b" or "a,b,c" -> list of numbers.
+std::vector<double> parse_range(const std::string& s) {
+    const auto parts = split(s, ':');
+    if (parts.size() == 3) {
+        std::vector<double> v;
+        const double a = std::stod(parts[0]), st = std::stod(parts[1]), b = std::stod(parts[2]);
+        for (double x = a; x <= b + 1e-9; x += st) v.push_back(x);
+        return v;
+    }
+    std::vector<double> v;
+    for (const auto& p : split(s, ',')) v.push_back(std::stod(p));
+    return v;
+}
+
+int cmd_simulate(const Args& a) {
+    SimParams p;
+    p.mode = get(a, "mode", "pw") == "pa" ? Mode::Photoacoustic : Mode::PlaneWave;
+    p.angles_deg = parse_range(get(a, "angles", "-10:2:10"));
+    if (a.count("snr")) p.snr_db = std::stod(a.at("snr"));
+    p.seed = std::stoull(get(a, "seed", "1"));
+    const std::string phantom = get(a, "phantom", "points");
+
+    std::vector<Scatterer> sc;
+    std::vector<double> px, pz, cx, cz, cr;
+    if (phantom == "points") {
+        for (double z = 10e-3; z <= 40e-3 + 1e-9; z += 5e-3) { px.push_back(0.0); pz.push_back(z); }
+        for (double x : {-10e-3, -5e-3, 5e-3, 10e-3}) { px.push_back(x); pz.push_back(25e-3); }
+        sc = point_phantom(px, pz);
+        p.max_depth = 45e-3;
+    } else if (phantom == "cyst") {
+        cx = {0.0, 0.0};
+        cz = {15e-3, 30e-3};
+        cr = {3e-3, 3e-3};
+        sc = cyst_phantom(-12e-3, 12e-3, 8e-3, 38e-3, std::stod(get(a, "density", "5")), cx, cz, cr, p.seed);
+        p.max_depth = 40e-3;
+    } else {
+        throw std::invalid_argument("unknown phantom: " + phantom);
+    }
+    std::cout << "simulating " << sc.size() << " scatterers, " << p.angles_deg.size() << " transmit(s)\n";
+    Acquisition acq = simulate(sc, p);
+    acq.point_x = px; acq.point_z = pz;
+    acq.cyst_x = cx; acq.cyst_z = cz; acq.cyst_r = cr;
+    io::write_acquisition(get(a, "out", "data.h5"), acq);
+    return 0;
+}
+
+std::string json_num(double v) {
+    if (!std::isfinite(v)) return "null";
+    std::ostringstream o;
+    o.precision(6);
+    o << v;
+    return o.str();
+}
+
+int cmd_run(const Args& a) {
+    const Acquisition acq = io::read_acquisition(get(a, "in", "data.h5"));
+    const std::filesystem::path out = get(a, "out", "results/run");
+    std::filesystem::create_directories(out);
+
+    BeamformParams bp;
+    bp.f_number = std::stod(get(a, "fnum", "1.5"));
+    if (a.count("c")) bp.c = std::stod(a.at("c"));
+    const double dr = std::stod(get(a, "dr", "60"));
+    const double lambda = acq.wavelength();
+
+    // Grid: full aperture, lambda/3 laterally and lambda/16 axially: the two-way RF has an axial period of
+    // lambda/2 and the DMAS output (2 f0) of lambda/4, so both must be sampled well above Nyquist.
+    double z_max = 0.0;
+    for (double z : acq.point_z) z_max = std::max(z_max, z + 5e-3);
+    for (std::size_t i = 0; i < acq.cyst_z.size(); ++i) z_max = std::max(z_max, acq.cyst_z[i] + 2.5 * acq.cyst_r[i]);
+    if (z_max == 0.0) z_max = 40e-3;
+    const double half = 0.5 * acq.aperture_length();
+    const Grid grid = Grid::uniform(-half, half, std::stod(get(a, "dx", std::to_string(lambda / 3))),
+                                    std::stod(get(a, "zmin", "5e-3")), std::stod(get(a, "zmax", std::to_string(z_max))),
+                                    std::stod(get(a, "dz", std::to_string(lambda / 16))));
+
+    std::vector<std::string> methods = split(get(a, "methods", "das,das_cf,das_scf,pdas,fdmas"), ',');
+    if (methods.size() == 1 && methods[0] == "all") methods = available_methods();
+
+    io::ResultWriter writer((out / "images.h5").string(), grid);
+    std::ofstream js(out / "metrics.json");
+    js << "{\n  \"grid\": {\"nx\": " << grid.nx() << ", \"nz\": " << grid.nz() << "},\n  \"methods\": {";
+
+    std::cout << "grid " << grid.nx() << " x " << grid.nz() << ", " << acq.n_tx << " tx, " << acq.n_elem
+              << " elements\n";
+    for (std::size_t m = 0; m < methods.size(); ++m) {
+        const auto comb = make_combiner(methods[m]);
+        const auto t0 = std::chrono::steady_clock::now();
+        const Image rf = beamform(acq, grid, *comb, bp);
+        const double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+        Image env = envelope(rf);
+        const float mx = *std::max_element(env.data.begin(), env.data.end());
+        for (auto& v : env.data) v /= (mx > 0 ? mx : 1.0f);
+        writer.add(methods[m], env, secs);
+        const Image db = log_compress(env, dr);
+
+        js << (m ? "," : "") << "\n    \"" << methods[m] << "\": {\"time_s\": " << json_num(secs) << ", \"points\": [";
+        double lat_sum = 0, ax_sum = 0, sbr_sum = 0;
+        int n_ok = 0;
+        for (std::size_t i = 0; i < acq.point_x.size(); ++i) {
+            const auto r = measure_psf(env, grid, acq.point_x[i], acq.point_z[i], 1e-3);
+            const double s = sbr(sample_disc(env, grid, r.peak_x, r.peak_z, 0.5e-3),
+                                 sample_annulus(env, grid, r.peak_x, r.peak_z, 1.5e-3, 2.5e-3));
+            js << (i ? ", " : "") << "{\"x_mm\": " << json_num(acq.point_x[i] * 1e3)
+               << ", \"z_mm\": " << json_num(acq.point_z[i] * 1e3)
+               << ", \"fwhm_lat_mm\": " << json_num(r.valid ? r.fwhm_lateral * 1e3 : NAN)
+               << ", \"fwhm_ax_mm\": " << json_num(r.valid ? r.fwhm_axial * 1e3 : NAN)
+               << ", \"sbr\": " << json_num(s) << "}";
+            if (r.valid) { lat_sum += r.fwhm_lateral; ax_sum += r.fwhm_axial; sbr_sum += s; ++n_ok; }
+        }
+        js << "], \"cysts\": [";
+        double cnr_sum = 0, gcnr_sum = 0;
+        for (std::size_t i = 0; i < acq.cyst_x.size(); ++i) {
+            const double cxv = acq.cyst_x[i], czv = acq.cyst_z[i], rr = acq.cyst_r[i];
+            const auto in_db = sample_disc(db, grid, cxv, czv, 0.8 * rr);
+            const auto out_db = sample_annulus(db, grid, cxv, czv, 1.2 * rr, 1.8 * rr);
+            const auto in_env = sample_disc(env, grid, cxv, czv, 0.8 * rr);
+            const auto out_env = sample_annulus(env, grid, cxv, czv, 1.2 * rr, 1.8 * rr);
+            const double c1 = cnr(in_db, out_db), g1 = gcnr(in_env, out_env);
+            cnr_sum += c1;
+            gcnr_sum += g1;
+            js << (i ? ", " : "") << "{\"x_mm\": " << json_num(cxv * 1e3) << ", \"z_mm\": " << json_num(czv * 1e3)
+               << ", \"cnr\": " << json_num(c1) << ", \"gcnr\": " << json_num(g1)
+               << ", \"contrast_db\": " << json_num(mean(in_db) - mean(out_db)) << "}";
+        }
+        js << "], \"summary\": {";
+        const double nan = NAN;
+        js << "\"fwhm_lat_mm\": " << json_num(n_ok ? lat_sum / n_ok * 1e3 : nan)
+           << ", \"fwhm_ax_mm\": " << json_num(n_ok ? ax_sum / n_ok * 1e3 : nan)
+           << ", \"sbr\": " << json_num(n_ok ? sbr_sum / n_ok : nan)
+           << ", \"cnr\": " << json_num(acq.cyst_x.empty() ? nan : cnr_sum / static_cast<double>(acq.cyst_x.size()))
+           << ", \"gcnr\": " << json_num(acq.cyst_x.empty() ? nan : gcnr_sum / static_cast<double>(acq.cyst_x.size()))
+           << "}}";
+        std::cout << "  " << methods[m] << ": " << secs << " s\n";
+    }
+    js << "\n  }\n}\n";
+    return 0;
+}
+
+} // namespace
+
+int main(int argc, char** argv) {
+    if (argc < 2) {
+        std::cerr << "usage: usbf simulate|run [--options]\n";
+        return 2;
+    }
+    try {
+        const std::string cmd = argv[1];
+        const Args a = parse(argc, argv, 2);
+        if (cmd == "simulate") return cmd_simulate(a);
+        if (cmd == "run") return cmd_run(a);
+        std::cerr << "unknown command: " << cmd << "\n";
+        return 2;
+    } catch (const std::exception& e) {
+        std::cerr << "error: " << e.what() << "\n";
+        return 1;
+    }
+}

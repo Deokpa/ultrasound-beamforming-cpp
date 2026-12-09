@@ -1,0 +1,37 @@
+# Regenerates the Field II figures and the README table from the datasets attached to a release.
+# MATLAB cannot run on GitHub-hosted runners, so the .h5 files are produced locally with
+# matlab/run_fieldii.m and uploaded once:  gh release create data-v1 data/fieldii_*.h5
+name: Results
+
+on:
+  workflow_dispatch:
+    inputs:
+      data_tag:
+        description: Release tag holding fieldii_points.h5 and fieldii_cyst.h5
+        default: data-v1
+
+permissions:
+  contents: write
+
+jobs:
+  results:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install dependencies
+        run: |
+          sudo apt-get update && sudo apt-get install -y libhdf5-dev libgtest-dev
+          pip install h5py numpy matplotlib
+      - name: Download Field II datasets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release download "${{ inputs.data_tag }}" --dir data --pattern 'fieldii_*.h5'
+      - name: Beamform and evaluate
+        run: scripts/run_all.sh fieldii
+      - name: Commit updated figures and README
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add README.md docs/results
+          git diff --cached --quiet || git commit -m "Update Field II results [skip ci]"
+          git push

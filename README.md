@@ -1,57 +1,153 @@
 # Ultrasound Beamforming Library (C++)
 
-A modern C++ implementation of ultrasound beamforming algorithms for learning, research, and high-performance computing.
+[![CI](https://github.com/Deokpa/ultrasound-beamforming-cpp/actions/workflows/ci.yml/badge.svg)](https://github.com/Deokpa/ultrasound-beamforming-cpp/actions/workflows/ci.yml)
 
----
+C++20 implementations of the linear-array reconstruction (beamforming) algorithms compared by
+Prakash, Manwar & Avanaki, *"Evaluation of 10 current image reconstruction algorithms for linear
+array photoacoustic imaging"* (J. Biophotonics 2024), moved from photoacoustics to **plane-wave
+ultrasound** and evaluated on Field II / k-Wave simulations under identical conditions.
 
-## Project Goal
+The DAS baseline follows Perrot et al., *"So you think you can DAS?"* (Ultrasonics 2021): steered
+plane-wave compounding, f-number-limited receive aperture and explicit speed-of-sound handling.
 
-This project aims to build a production-quality ultrasound beamforming library using Modern C++.
+## Why this repository
 
-Instead of learning C++ through isolated examples, every concept is learned by implementing real ultrasound imaging algorithms.
+* **One delay engine, many combiners.** Time of flight, interpolation and apodization are shared;
+  each method only implements how the delayed channel samples of a pixel are combined. The
+  comparison is fair by construction and the timings isolate the combining step.
+* **Reproducible end to end.** `scripts/run_all.sh` builds, tests, beamforms every dataset,
+  computes the metrics and regenerates the figures and the table below. CI runs the same pipeline
+  on synthetic data at every push.
+* **Fixed post-processing.** Prakash et al. show that dynamic range, thresholds and weighting
+  change SBR by orders of magnitude, so envelope detection, normalisation, dynamic range and ROIs
+  are fixed in code for every method.
 
----
+## Methods
 
-## Roadmap
+| Status | Method | Reference eq. (Prakash et al.) |
+|---|---|---|
+| ✅ | DAS (plane-wave compounding, Hann apodization, dynamic f-number) | 5 |
+| ✅ | DAS + coherence factor (CF) | 15 |
+| ✅ | DAS + sign coherence factor (SCF) | 19 |
+| ✅ | pDAS (p = 2, 3) | 7 |
+| ✅ | DMAS and filtered DMAS (F-DMAS, band-pass at 2 f0) | 8 |
+| 🔜 | MV, EIGMV (subarray averaging, diagonal loading) | 9, 10 |
+| 🔜 | SLSC, GSC | 11, 12 |
+| 🔜 | SNRD weighting | 17 |
+| 🔜 | Fourier-domain (plane-wave f-k migration) | 14 |
+| 🔜 | UBP and TR (photoacoustic mode, k-Wave) | 6, 13 |
 
-- [ ] DAS (Delay-and-Sum)
-- [ ] Optimized DAS
-- [ ] CUDA DAS
-- [ ] DMAS
-- [ ] Coherence Factor (CF)
-- [ ] Minimum Variance (MV)
-- [ ] Short-Lag Spatial Coherence (SLSC)
+## Optimization roadmap
 
----
+The current code is the **v0 baseline** (scalar, per-pixel time-of-flight, OpenMP over columns).
+Each step below is a separate pull request measured against v0 with Google Benchmark, and the
+speed-up chart is regenerated automatically.
 
-## Planned Project Structure
+| Step | Change | Speed-up vs v0 |
+|---|---|---|
+| v0 | Naive scalar delay engine + OpenMP | 1.0× |
+| v1 | Precomputed delay / apodization tables | – |
+| v2 | Structure-of-arrays layout, cache tiling | – |
+| v3 | AVX2 SIMD interpolation and combining | – |
+| v4 | OpenMP scaling study (1–N threads) | – |
+| v5 | CUDA DAS (optional) | – |
+
+## Results (Field II, 128-element L7-4-like probe, 11 plane waves from −10° to 10°)
+
+<!-- results-table:begin -->
+| Method | Lateral FWHM [mm] | Axial FWHM [mm] | SBR | CNR | gCNR | Time [s] |
+|---|---|---|---|---|---|---|
+| DAS | 0.861 | 0.236 | 105.6 | 3.04 | 0.96 | 2.09 |
+| DAS+CF | 0.693 | 0.236 | 857.5 | 3.05 | 0.96 | 2.10 |
+| DAS+SCF | 0.501 | 0.213 | 400.1 | 1.97 | 0.88 | 2.05 |
+| pDAS (p=2) | 0.652 | 0.238 | 501.0 | 3.21 | 0.97 | 2.25 |
+| pDAS (p=3) | 0.591 | 0.237 | 646.7 | 1.86 | 0.90 | 2.27 |
+| DMAS | 0.735 | 0.084 | 35.0 | 1.16 | 0.62 | 2.14 |
+| F-DMAS | 0.664 | 0.227 | 358.7 | 2.88 | 0.96 | 2.16 |
+<!-- results-table:end -->
+
+![Point targets](docs/results/fieldii_points.png)
+![Cysts](docs/results/fieldii_cyst.png)
+
+Observations so far:
+* Every nonlinear combiner narrows the lateral main lobe (DAS 0.86 mm → DAS+SCF 0.50 mm) and raises
+  SBR, as reported for photoacoustics by Prakash et al.
+* In speckle the picture changes: SCF, pDAS (p=3) and unfiltered DMAS darken and fragment the
+  speckle, so CNR/gCNR drop below DAS, while CF, pDAS (p=2) and F-DMAS keep gCNR ≈ 0.96.
+* Unfiltered DMAS is kept on purpose: its baseband (DC) term smears every target axially, which is
+  why the band-pass of F-DMAS around 2 f0 is required in pulse-echo ultrasound.
+
+Metrics: lateral/axial FWHM of point targets, SBR (mean in a 0.5 mm disc / std in a 1.5–2.5 mm
+annulus, Prakash et al. eq. 20), CNR on the log-compressed image and gCNR on the envelope for
+3 mm anechoic cysts, single-thread-pool wall time of the beamforming step.
+
+## Build
+
+Requirements: CMake ≥ 3.20, a C++20 compiler, HDF5 (C library), optionally OpenMP. GoogleTest is
+used from the system or downloaded automatically.
+
+```bash
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build --parallel
+ctest --test-dir build --output-on-failure
+```
+
+## Usage
+
+```bash
+# Synthetic data from the built-in point-scatterer simulator (no MATLAB needed)
+./build/usbf simulate --phantom points --out data/synth_points.h5
+./build/usbf run --in data/synth_points.h5 --out results/synth_points --methods all
+
+# Field II data (MATLAB + Field II): writes data/fieldii_points.h5 and data/fieldii_cyst.h5
+matlab -batch "run('matlab/run_fieldii.m')"
+scripts/run_all.sh fieldii
+```
+
+Options of `usbf run`: `--methods das,das_cf,...|all`, `--fnum 1.5`, `--c 1540` (beamforming
+speed of sound), `--dx`, `--dz`, `--zmin`, `--zmax`, `--dr 60`.
+
+## Layout
 
 ```
-ultrasound-beamforming-cpp/
-
-├── include/
-├── src/
-├── tests/
-├── examples/
-├── docs/
-├── data/
-└── CMakeLists.txt
+include/usbf/   public headers (types, beamform, signal, metrics, simulate, io)
+src/            implementation; combiners.cpp holds every method
+apps/usbf.cpp   command-line tool (simulate, run)
+matlab/         Field II (and later k-Wave) data generation
+scripts/        pipeline and plotting
+tests/          GoogleTest unit and end-to-end tests
+docs/           design notes, data format, generated figures
 ```
 
----
+See [docs/DATA_FORMAT.md](docs/DATA_FORMAT.md) for the HDF5 schema shared with MATLAB.
 
-## Development Principles
+## References
 
-- Modern C++ (C++17 or later)
-- Object-Oriented Design
-- Performance-Oriented Implementation
-- Memory-Efficient Programming
-- CMake Build System
-- Unit Testing
-- Documentation
+Every method, metric and simulation setting is traced back to its source; equation numbers in the
+code (`src/combiners.cpp`) refer to Table 1 / Section 2.3 of [1].
 
----
+1. R. Prakash, R. Manwar, K. Avanaki, "Evaluation of 10 current image reconstruction algorithms for
+   linear array photoacoustic imaging," *J. Biophotonics* 17(3), e202300117 (2024).
+   [doi:10.1002/jbio.202300117](https://doi.org/10.1002/jbio.202300117) — algorithm set, SBR metric,
+   noise and Sparrow-resolution protocols.
+2. V. Perrot, M. Polichetti, F. Varray, D. Garcia, "So you think you can DAS? A viewpoint on
+   delay-and-sum beamforming," *Ultrasonics* 111, 106309 (2021).
+   [doi:10.1016/j.ultras.2020.106309](https://doi.org/10.1016/j.ultras.2020.106309) — plane-wave
+   time of flight, f-number, speed-of-sound effects.
+3. G. Matrone, A. S. Savoia, G. Caliano, G. Magenes, "The delay multiply and sum beamforming
+   algorithm in ultrasound B-mode medical imaging," *IEEE Trans. Med. Imaging* 34(4), 940–949 (2015).
+   [doi:10.1109/TMI.2014.2371235](https://doi.org/10.1109/TMI.2014.2371235) — DMAS / F-DMAS.
+4. A. Rodriguez-Molares et al., "The generalized contrast-to-noise ratio: a formal definition for
+   lesion detectability," *IEEE Trans. Ultrason. Ferroelectr. Freq. Control* 67(4), 745–759 (2020).
+   [doi:10.1109/TUFFC.2019.2956855](https://doi.org/10.1109/TUFFC.2019.2956855) — gCNR.
+5. J. A. Jensen, "Field: A program for simulating ultrasound systems," *Med. Biol. Eng. Comput.*
+   34(Suppl. 1), 351–353 (1996); J. A. Jensen, N. B. Svendsen, "Calculation of pressure fields from
+   arbitrarily shaped, apodized, and excited ultrasound transducers," *IEEE Trans. Ultrason.
+   Ferroelectr. Freq. Control* 39(2), 262–267 (1992). — Field II simulator
+   ([field-ii.dk](https://field-ii.dk)); required citations for Field II data.
+6. B. E. Treeby, B. T. Cox, "k-Wave: MATLAB toolbox for the simulation and reconstruction of
+   photoacoustic wave fields," *J. Biomed. Opt.* 15(2), 021314 (2010).
+   [doi:10.1117/1.3360308](https://doi.org/10.1117/1.3360308) — k-Wave (photoacoustic mode, TR).
 
-## Status
-
-🚧 Project initialized.
+The papers are cited, not redistributed: no PDF, figure or text from them is included in this
+repository. All figures here are produced by this code.

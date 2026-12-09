@@ -1,0 +1,113 @@
+#include "usbf/metrics.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <numeric>
+
+namespace usbf {
+
+namespace {
+std::size_t nearest(const std::vector<double>& axis, double v) {
+    const auto it = std::lower_bound(axis.begin(), axis.end(), v);
+    if (it == axis.begin()) return 0;
+    if (it == axis.end()) return axis.size() - 1;
+    const auto i = static_cast<std::size_t>(it - axis.begin());
+    return (v - axis[i - 1] < axis[i] - v) ? i - 1 : i;
+}
+} // namespace
+
+double profile_width(const std::vector<double>& v, std::size_t peak, double spacing, double level) {
+    if (v.empty() || peak >= v.size()) return 0.0;
+    const double thr = v[peak] * level;
+    std::size_t l = peak, r = peak;
+    while (l > 0 && v[l - 1] >= thr) --l;
+    while (r + 1 < v.size() && v[r + 1] >= thr) ++r;
+    if (l == 0 || r + 1 == v.size()) return 0.0; // the main lobe is not closed within the window
+    const double left = static_cast<double>(l) - (v[l] - thr) / (v[l] - v[l - 1]);
+    const double right = static_cast<double>(r) + (v[r] - thr) / (v[r] - v[r + 1]);
+    return (right - left) * spacing;
+}
+
+Resolution measure_psf(const Image& env, const Grid& grid, double x0, double z0, double search) {
+    Resolution res;
+    const std::size_t ix0 = nearest(grid.x, x0 - search), ix1 = nearest(grid.x, x0 + search);
+    const std::size_t iz0 = nearest(grid.z, z0 - search), iz1 = nearest(grid.z, z0 + search);
+    std::size_t bx = ix0, bz = iz0;
+    float best = -1.0f;
+    for (std::size_t ix = ix0; ix <= ix1; ++ix)
+        for (std::size_t iz = iz0; iz <= iz1; ++iz)
+            if (env.at(ix, iz) > best) { best = env.at(ix, iz); bx = ix; bz = iz; }
+    if (best <= 0.0f) return res;
+    res.peak_x = grid.x[bx];
+    res.peak_z = grid.z[bz];
+
+    std::vector<double> lat(env.nx), ax(env.nz);
+    for (std::size_t ix = 0; ix < env.nx; ++ix) lat[ix] = env.at(ix, bz);
+    for (std::size_t iz = 0; iz < env.nz; ++iz) ax[iz] = env.at(bx, iz);
+    res.fwhm_lateral = profile_width(lat, bx, grid.dx(), 0.5);
+    res.fwhm_axial = profile_width(ax, bz, grid.dz(), 0.5);
+    res.valid = res.fwhm_lateral > 0 && res.fwhm_axial > 0;
+    return res;
+}
+
+std::vector<double> sample_annulus(const Image& img, const Grid& grid, double xc, double zc, double r_in, double r_out) {
+    std::vector<double> out;
+    for (std::size_t ix = 0; ix < img.nx; ++ix) {
+        const double dx = grid.x[ix] - xc;
+        if (std::abs(dx) > r_out) continue;
+        for (std::size_t iz = 0; iz < img.nz; ++iz) {
+            const double r = std::hypot(dx, grid.z[iz] - zc);
+            if (r >= r_in && r <= r_out) out.push_back(img.at(ix, iz));
+        }
+    }
+    return out;
+}
+
+std::vector<double> sample_disc(const Image& img, const Grid& grid, double xc, double zc, double r) {
+    return sample_annulus(img, grid, xc, zc, -1.0, r);
+}
+
+double mean(const std::vector<double>& v) {
+    return v.empty() ? 0.0 : std::accumulate(v.begin(), v.end(), 0.0) / static_cast<double>(v.size());
+}
+
+double stddev(const std::vector<double>& v) {
+    if (v.size() < 2) return 0.0;
+    const double m = mean(v);
+    double acc = 0.0;
+    for (double x : v) acc += (x - m) * (x - m);
+    return std::sqrt(acc / static_cast<double>(v.size() - 1));
+}
+
+double cnr(const std::vector<double>& inside, const std::vector<double>& outside) {
+    const double si = stddev(inside), so = stddev(outside);
+    const double den = std::sqrt(si * si + so * so);
+    return den > 0 ? std::abs(mean(inside) - mean(outside)) / den : 0.0;
+}
+
+double gcnr(const std::vector<double>& inside, const std::vector<double>& outside, int bins) {
+    if (inside.empty() || outside.empty() || bins < 2) return 0.0;
+    const auto [a0, a1] = std::minmax_element(inside.begin(), inside.end());
+    const auto [b0, b1] = std::minmax_element(outside.begin(), outside.end());
+    const double lo = std::min(*a0, *b0), hi = std::max(*a1, *b1);
+    if (hi <= lo) return 0.0;
+    std::vector<double> hi_h(static_cast<std::size_t>(bins)), ho_h(static_cast<std::size_t>(bins));
+    auto fill = [&](const std::vector<double>& v, std::vector<double>& h) {
+        for (double x : v) {
+            auto b = static_cast<std::size_t>((x - lo) / (hi - lo) * bins);
+            h[std::min(b, h.size() - 1)] += 1.0 / static_cast<double>(v.size());
+        }
+    };
+    fill(inside, hi_h);
+    fill(outside, ho_h);
+    double overlap = 0.0;
+    for (std::size_t i = 0; i < hi_h.size(); ++i) overlap += std::min(hi_h[i], ho_h[i]);
+    return 1.0 - overlap;
+}
+
+double sbr(const std::vector<double>& signal, const std::vector<double>& background) {
+    const double s = stddev(background);
+    return s > 0 ? mean(signal) / s : 0.0;
+}
+
+} // namespace usbf

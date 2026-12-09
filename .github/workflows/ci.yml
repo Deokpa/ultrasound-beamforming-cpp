@@ -1,0 +1,50 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  build-test:
+    name: ${{ matrix.compiler }} ${{ matrix.build }}
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { compiler: gcc,   cc: gcc,   cxx: g++,     build: Release, sanitize: OFF }
+          - { compiler: clang, cc: clang, cxx: clang++, build: Release, sanitize: OFF }
+          - { compiler: gcc,   cc: gcc,   cxx: g++,     build: Debug,   sanitize: ON }
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install dependencies
+        run: sudo apt-get update && sudo apt-get install -y libhdf5-dev libgtest-dev ninja-build libomp-dev
+      - name: Configure
+        run: >
+          cmake -S . -B build -G Ninja
+          -DCMAKE_C_COMPILER=${{ matrix.cc }} -DCMAKE_CXX_COMPILER=${{ matrix.cxx }}
+          -DCMAKE_BUILD_TYPE=${{ matrix.build }} -DUSBF_SANITIZE=${{ matrix.sanitize }}
+      - name: Build
+        run: cmake --build build
+      - name: Test
+        run: ctest --test-dir build --output-on-failure
+
+  pipeline:
+    name: Synthetic end-to-end run
+    needs: build-test
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install dependencies
+        run: |
+          sudo apt-get update && sudo apt-get install -y libhdf5-dev libgtest-dev
+          pip install h5py numpy matplotlib
+      - name: Simulate, beamform, evaluate, plot
+        run: scripts/run_all.sh synth
+      - uses: actions/upload-artifact@v4
+        with:
+          name: synthetic-results
+          path: |
+            docs/results/
+            results/*/metrics.json
