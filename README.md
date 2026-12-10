@@ -32,6 +32,8 @@ plane-wave compounding, f-number-limited receive aperture and explicit speed-of-
 | ✅ | pDAS (p = 2, 3) | 7 |
 | ✅ | DMAS and filtered DMAS (F-DMAS, band-pass at 2 f0) | 8 |
 | ✅ | Bit-accurate fixed-point DAS (FPGA golden model, test-vector export) | 5 |
+| ✅ | B-mode chain: TGC, envelope, log compression, gray mapping, scan conversion | – |
+| 🔜 | Color/power Doppler (wall filter, Kasai autocorrelation) | – |
 | 🔜 | MV, EIGMV (subarray averaging, diagonal loading) | 9, 10 |
 | 🔜 | SLSC, GSC | 11, 12 |
 | 🔜 | SNRD weighting | 17 |
@@ -113,7 +115,13 @@ ctest --test-dir build --output-on-failure
 # Field II data (MATLAB + Field II): writes data/fieldii_points.h5 and data/fieldii_cyst.h5
 matlab -batch "run('matlab/run_fieldii.m')"
 scripts/run_all.sh fieldii
+
+# B-mode image with attenuation and TGC (writes a PGM)
+./build/usbf simulate --phantom cyst --atten 0.5 --out data/cyst_att.h5
+./build/usbf bmode --in data/cyst_att.h5 --out bmode.pgm --tgc-alpha 0.5 --dr 60
 ```
+
+See [docs/bmode.md](docs/bmode.md) for the display chain (TGC, log compression, scan conversion).
 
 Options of `usbf run`: `--methods das,das_cf,...|all`, `--fnum 1.5`, `--c 1540` (beamforming
 speed of sound), `--dx`, `--dz`, `--zmin`, `--zmax`, `--dr 60`.
@@ -121,9 +129,9 @@ speed of sound), `--dx`, `--dz`, `--zmin`, `--zmax`, `--dr 60`.
 ## Layout
 
 ```
-include/usbf/   public headers (types, beamform, signal, metrics, simulate, io)
+include/usbf/   public headers (types, beamform, signal, metrics, simulate, io, bmode, fixed_point)
 src/            implementation; combiners.cpp holds every method
-apps/usbf.cpp   command-line tool (simulate, run)
+apps/usbf.cpp   command-line tool (simulate, run, bmode, fixedpoint, export-vectors)
 matlab/         Field II (and later k-Wave) data generation
 scripts/        pipeline and plotting
 tests/          GoogleTest unit and end-to-end tests
