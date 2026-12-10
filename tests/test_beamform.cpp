@@ -97,3 +97,48 @@ TEST(Beamform, WrongSpeedOfSoundDegradesResolution) {
     };
     EXPECT_GT(fwhm(1400.0), 1.2 * fwhm(1540.0));
 }
+
+// The optimised delay engine must reproduce the v0 reference for every method, mode and aperture.
+struct RefCase {
+    std::string method;
+    Mode mode;
+    Apodization apod;
+    double f_number;
+};
+
+class MatchesReference : public ::testing::TestWithParam<RefCase> {};
+
+TEST_P(MatchesReference, OptimisedKernelEqualsV0) {
+    const auto& rc = GetParam();
+    SimParams sp = small_probe(rc.mode);
+    sp.angles_deg = {-6.0, 0.0, 4.0};
+    const Acquisition acq = simulate(point_phantom({-3e-3, 0.0, 4e-3}, {10e-3, 15e-3, 20e-3}), sp);
+    const double lam = acq.wavelength();
+    const Grid g = Grid::uniform(-6e-3, 6e-3, lam / 2, 3e-3, 24e-3, lam / 4);
+    BeamformParams bp;
+    bp.apod = rc.apod;
+    bp.f_number = rc.f_number;
+    const auto comb = make_combiner(rc.method);
+    const Image a = beamform(acq, g, *comb, bp);
+    const Image b = beamform_reference(acq, g, *comb, bp);
+    ASSERT_EQ(a.data.size(), b.data.size());
+    float mx = 0.0f, diff = 0.0f;
+    for (std::size_t i = 0; i < a.data.size(); ++i) {
+        mx = std::max(mx, std::abs(b.data[i]));
+        diff = std::max(diff, std::abs(a.data[i] - b.data[i]));
+    }
+    ASSERT_GT(mx, 0.0f);
+    EXPECT_LT(diff / mx, 1e-5) << rc.method;
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    V1, MatchesReference,
+    ::testing::Values(RefCase{"das", Mode::PlaneWave, Apodization::Hann, 1.5},
+                      RefCase{"das", Mode::PlaneWave, Apodization::Boxcar, 0.0},
+                      RefCase{"das", Mode::PlaneWave, Apodization::Tukey50, 1.0},
+                      RefCase{"das", Mode::Photoacoustic, Apodization::Hann, 1.5},
+                      RefCase{"das_cf", Mode::PlaneWave, Apodization::Hann, 1.5},
+                      RefCase{"das_scf", Mode::PlaneWave, Apodization::Hann, 1.5},
+                      RefCase{"pdas", Mode::PlaneWave, Apodization::Hann, 1.5},
+                      RefCase{"dmas", Mode::PlaneWave, Apodization::Hann, 1.5},
+                      RefCase{"fdmas", Mode::PlaneWave, Apodization::Hann, 1.5}));

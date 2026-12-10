@@ -13,7 +13,9 @@
 #include <omp.h>
 #endif
 
+#include <algorithm>
 #include <string>
+#include <vector>
 
 using namespace usbf;
 
@@ -70,6 +72,21 @@ void bm_beamform(benchmark::State& st, const std::string& method, int threads) {
     st.counters["samples/px"] = static_cast<double>(w.acq.n_tx * w.acq.n_elem);
 }
 
+// The v0 kernel on the same machine and run, so that every report carries its own baseline.
+void bm_reference(benchmark::State& st, int threads) {
+    const auto& w = workload();
+    const auto comb = make_combiner("das");
+    set_threads(threads);
+    for (auto _ : st) {
+        Image img = beamform_reference(w.acq, w.grid, *comb);
+        benchmark::DoNotOptimize(img.data.data());
+    }
+    set_threads(max_threads());
+    const double px = static_cast<double>(w.grid.nx() * w.grid.nz());
+    st.counters["Mpix/s"] = benchmark::Counter(px * 1e-6, benchmark::Counter::kIsIterationInvariantRate);
+    st.counters["threads"] = threads;
+}
+
 void bm_envelope(benchmark::State& st) {
     const auto& w = workload();
     const Image rf = beamform(w.acq, w.grid, *make_combiner("das"));
@@ -79,13 +96,26 @@ void bm_envelope(benchmark::State& st) {
     }
 }
 
+// Shared cloud VMs are noisy (other tenants): repeat and keep the minimum as well as the mean.
+constexpr int kReps = 5;
+double min_of(const std::vector<double>& v) { return *std::min_element(v.begin(), v.end()); }
+
+void timed(benchmark::internal::Benchmark* b) {
+    b->Unit(benchmark::kMillisecond)->UseRealTime()->MinTime(1.0)->Repetitions(kReps);
+    b->ComputeStatistics("min", min_of)->ReportAggregatesOnly(true);
+}
+
 const int registered = [] {
     const int all = max_threads();
     for (const auto& m : available_methods())
         benchmark::RegisterBenchmark(("beamform/" + m).c_str(), bm_beamform, m, all)
-            ->Unit(benchmark::kMillisecond)->UseRealTime()->MinTime(2.0);
+            ->Apply(timed);
     benchmark::RegisterBenchmark("beamform_1thread/das", bm_beamform, std::string("das"), 1)
-        ->Unit(benchmark::kMillisecond)->UseRealTime()->MinTime(2.0);
+        ->Apply(timed);
+    benchmark::RegisterBenchmark("reference_v0/das", bm_reference, all)
+        ->Apply(timed);
+    benchmark::RegisterBenchmark("reference_v0_1thread/das", bm_reference, 1)
+        ->Apply(timed);
     benchmark::RegisterBenchmark("envelope", bm_envelope)->Unit(benchmark::kMillisecond)->UseRealTime();
     return 0;
 }();
