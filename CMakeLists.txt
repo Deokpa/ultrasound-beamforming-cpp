@@ -18,6 +18,7 @@ find_package(OpenMP)
 add_library(usbf
   src/types.cpp
   src/beamform.cpp
+  src/beamform_reference.cpp
   src/combiners.cpp
   src/signal.cpp
   src/metrics.cpp

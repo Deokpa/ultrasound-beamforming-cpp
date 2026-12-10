@@ -50,15 +50,17 @@ apodization → 57.5 dB SQNR. Details: [docs/fixed_point.md](docs/fixed_point.md
 
 ## Optimization roadmap
 
-The current code is the **v0 baseline** (scalar, per-pixel time-of-flight, OpenMP over columns).
-Each step below is a separate pull request measured against v0 with Google Benchmark
-(`bench/bench_beamform.cpp`, standard frame of 128 x 1024 pixels x 1408 delayed samples).
+The **v0 baseline** (scalar, per-sample time of flight, OpenMP over columns) stays in the library
+as `beamform_reference()`. Each step below is a separate pull request; the tests check that the
+optimised kernel reproduces v0 (< 1e-5 of the image maximum), and Google Benchmark times both
+kernels in the same run (`bench/bench_beamform.cpp`, standard frame of 128 x 1024 pixels x 1408
+delayed samples, minimum of 5 repetitions on a 4-core cloud VM).
 Full numbers: [docs/benchmarks.md](docs/benchmarks.md).
 
 | Step | Change | Speed-up vs v0 |
 |---|---|---|
-| v0 | Naive scalar delay engine + OpenMP | 1.0× (DAS 312 ms/frame on 4 cores) |
-| v1 | Precomputed delay / apodization tables | – |
+| v0 | Naive scalar delay engine + OpenMP | 1.0× (DAS 333 ms/frame on 4 cores, 1248 ms on 1) |
+| v1 | Transmit-delay tables per column, receive delay once per element, aperture-only loop | **3.0×** on 4 threads (110 ms), **3.8×** on 1 thread (331 ms) |
 | v2 | Structure-of-arrays layout, cache tiling | – |
 | v3 | AVX2 SIMD interpolation and combining | – |
 | v4 | OpenMP scaling study (1–N threads) | – |

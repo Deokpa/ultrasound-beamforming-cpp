@@ -41,6 +41,11 @@ public:
 // Beamform `acq` on `grid` with one combiner. Returns the beamformed RF image (before envelope).
 Image beamform(const Acquisition& acq, const Grid& grid, const Combiner& comb, const BeamformParams& p = {});
 
+// The v0 scalar delay engine (per-sample time of flight), kept as the reference that the
+// optimised beamform() is tested and benchmarked against.
+Image beamform_reference(const Acquisition& acq, const Grid& grid, const Combiner& comb,
+                         const BeamformParams& p = {});
+
 // Factory: "das", "das_cf", "pdas", "pdas3", "dmas", "fdmas", "das_scf".
 std::unique_ptr<Combiner> make_combiner(const std::string& name);
 std::vector<std::string> available_methods();
