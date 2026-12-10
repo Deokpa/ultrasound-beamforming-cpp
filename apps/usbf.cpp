@@ -6,11 +6,14 @@
 //   usbf export-vectors --out dir                      FPGA test vectors for a small synthetic case
 //   usbf bmode --in data.h5 --out img.pgm [--method das] [--tgc-alpha 0.5] [--tgc 10:0,30:6]
 //              [--dr 60] [--gain 0] [--pixel 0.1]      TGC -> envelope -> log -> 8-bit -> scan conversion
+//   usbf doppler --out dir [--vpeak 0.5] [--angle 30] [--prf 5000] [--frames 16] [--clutter 40]
+//              [--wall 2]                             simulated vessel -> colour flow + accuracy table
 //
 // `run` beamforms every method on the same grid, computes the envelope and the metrics and writes
 // <out>/images.h5 and <out>/metrics.json.
 #include "usbf/beamform.hpp"
 #include "usbf/bmode.hpp"
+#include "usbf/doppler.hpp"
 #include "usbf/fixed_point.hpp"
 #include "usbf/io.hpp"
 #include "usbf/metrics.hpp"
@@ -25,6 +28,7 @@
 #include <fstream>
 #include <iostream>
 #include <map>
+#include <numbers>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -334,11 +338,124 @@ int cmd_bmode(const Args& a) {
     return 0;
 }
 
+// Colour-flow demo on a simulated inclined vessel with laminar flow under static tissue clutter.
+// Reports bias / RMS error of the axial velocity inside the vessel for Kasai and Loupas, with and
+// without the clutter filter, and writes the colour-flow image and a depth profile at x = 0.
+int cmd_doppler(const Args& a) {
+    const std::filesystem::path out = get(a, "out", "results/doppler");
+    std::filesystem::create_directories(out);
+    Vessel v;
+    v.x0 = 0.0;
+    v.z0 = 20e-3;
+    v.angle = std::stod(get(a, "angle", "30")) * std::numbers::pi / 180.0;
+    v.radius = 2e-3;
+    v.v_peak = std::stod(get(a, "vpeak", "0.5"));
+    const double prf = std::stod(get(a, "prf", "5000"));
+    const auto n_frames = static_cast<std::size_t>(std::stoul(get(a, "frames", "16")));
+    const int wall = std::stoi(get(a, "wall", "2"));
+    SimParams sp;
+    sp.angles_deg = {0.0};
+    sp.max_depth = 30e-3;
+    if (a.count("snr")) sp.snr_db = std::stod(a.at("snr"));
+    const auto ph = flow_phantom(v, -14e-3, 14e-3, 10e-3, 30e-3, std::stod(get(a, "density", "5")),
+                                 std::stod(get(a, "clutter", "40")), std::stoull(get(a, "seed", "1")));
+    std::cout << "simulating " << n_frames << " frames: " << ph.tissue.size() << " tissue + " << ph.blood.size()
+              << " blood scatterers\n";
+    const auto t0 = std::chrono::steady_clock::now();
+    const auto acqs = simulate_ensemble(ph.tissue, ph.blood, n_frames, prf, sp);
+    const double lam = acqs[0].wavelength();
+    const Grid grid = Grid::uniform(-10e-3, 10e-3, lam / 2, 12e-3, 28e-3, lam / 8);
+    const auto das = make_combiner("das");
+    std::vector<IqImage> raw;
+    Image env_sum(grid.nx(), grid.nz());
+    const auto t1 = std::chrono::steady_clock::now();
+    for (const auto& acq : acqs) {
+        const Image rf = beamform(acq, grid, *das);
+        raw.push_back(analytic(rf));
+    }
+    for (std::size_t i = 0; i < env_sum.data.size(); ++i) env_sum.data[i] = std::abs(raw[0].data[i]);
+    const auto t2 = std::chrono::steady_clock::now();
+
+    DopplerParams dp;
+    dp.prf = prf;
+    dp.f0 = acqs[0].f0;
+    dp.c = acqs[0].c;
+    dp.dz = grid.dz();
+    dp.power_threshold_db = std::stod(get(a, "gate", "-25"));
+
+    auto filtered = raw;
+    wall_filter(filtered, wall);
+    const auto t3 = std::chrono::steady_clock::now();
+    struct Row { std::string name; const std::vector<IqImage>* f; VelocityEstimator e; };
+    const std::vector<Row> rows = {{"Kasai, no wall filter", &raw, VelocityEstimator::Kasai},
+                                   {"Kasai, wall filter", &filtered, VelocityEstimator::Kasai},
+                                   {"Loupas, wall filter", &filtered, VelocityEstimator::Loupas}};
+    DopplerResult best;
+    std::cout << "v_peak " << v.v_peak << " m/s at " << get(a, "angle", "30") << " deg -> peak axial "
+              << std::abs(v.axial_velocity(v.x0, v.z0)) << " m/s; Nyquist "
+              << dp.c * prf / (4 * dp.f0) << " m/s; wall filter order " << wall << "\n";
+    std::cout << "estimator                  bias [m/s]   RMS err [m/s]   RMS err [% of peak]\n";
+    for (const auto& row : rows) {
+        dp.estimator = row.e;
+        dp.power_threshold_db = -200.0; // score every vessel pixel, not only gated ones
+        const auto d = color_flow(*row.f, dp);
+        double s = 0, s2 = 0;
+        std::size_t n = 0;
+        for (std::size_t ix = 0; ix < grid.nx(); ++ix)
+            for (std::size_t iz = 0; iz < grid.nz(); ++iz)
+                if (v.distance(grid.x[ix], grid.z[iz]) < 0.8 * v.radius) {
+                    const double e = d.velocity.at(ix, iz) - v.axial_velocity(grid.x[ix], grid.z[iz]);
+                    s += e;
+                    s2 += e * e;
+                    ++n;
+                }
+        const double peak = std::abs(v.axial_velocity(v.x0, v.z0));
+        std::printf("  %-24s %+9.4f     %9.4f       %6.1f\n", row.name.c_str(), s / n, std::sqrt(s2 / n),
+                    100.0 * std::sqrt(s2 / n) / peak);
+    }
+    dp.estimator = VelocityEstimator::Loupas;
+    dp.power_threshold_db = std::stod(get(a, "gate", "-25"));
+    best = color_flow(filtered, dp);
+    const auto t4 = std::chrono::steady_clock::now();
+
+    // Clutter rejection: mean power in tissue vs vessel, before and after the wall filter.
+    auto power_split = [&](const std::vector<IqImage>& f) {
+        double pt = 0, pv = 0;
+        std::size_t nt = 0, nv = 0;
+        for (std::size_t ix = 0; ix < grid.nx(); ++ix)
+            for (std::size_t iz = 0; iz < grid.nz(); ++iz) {
+                double p = 0;
+                for (const auto& fr : f) p += std::norm(fr.data[ix * grid.nz() + iz]);
+                const double dd = v.distance(grid.x[ix], grid.z[iz]);
+                if (dd < 0.8 * v.radius) { pv += p; ++nv; }
+                else if (dd > 1.5 * v.radius) { pt += p; ++nt; }
+            }
+        return 10.0 * std::log10((pv / nv) / (pt / nt));
+    };
+    std::printf("blood-to-tissue power: %.1f dB before, %.1f dB after the wall filter\n", power_split(raw),
+                power_split(filtered));
+    const auto ms = [](auto x, auto y) { return std::chrono::duration<double, std::milli>(y - x).count(); };
+    std::printf("time: simulate %.0f ms, beamform+analytic %.0f ms (%zu frames), wall filter %.1f ms, "
+                "estimators %.1f ms\n", ms(t0, t1), ms(t1, t2), n_frames, ms(t2, t3), ms(t3, t4));
+
+    BModeParams bm;
+    bm.dynamic_range_db = 60;
+    write_color_flow_ppm((out / "color_flow.ppm").string(), log_compress(env_sum, bm), 60.0, best);
+    std::ofstream csv(out / "profile_x0.csv");
+    csv << "z_mm,v_true,v_loupas,power_db\n";
+    const std::size_t ix0 = grid.nx() / 2;
+    for (std::size_t iz = 0; iz < grid.nz(); ++iz)
+        csv << grid.z[iz] * 1e3 << "," << v.axial_velocity(grid.x[ix0], grid.z[iz]) << ","
+            << best.velocity.at(ix0, iz) << "," << best.power_db.at(ix0, iz) << "\n";
+    std::cout << "wrote " << (out / "color_flow.ppm").string() << ", " << (out / "profile_x0.csv").string() << "\n";
+    return 0;
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
     if (argc < 2) {
-        std::cerr << "usage: usbf simulate|run|bmode|fixedpoint|export-vectors [--options]\n";
+        std::cerr << "usage: usbf simulate|run|bmode|doppler|fixedpoint|export-vectors [--options]\n";
         return 2;
     }
     try {
@@ -347,6 +464,7 @@ int main(int argc, char** argv) {
         if (cmd == "simulate") return cmd_simulate(a);
         if (cmd == "run") return cmd_run(a);
         if (cmd == "bmode") return cmd_bmode(a);
+        if (cmd == "doppler") return cmd_doppler(a);
         if (cmd == "fixedpoint") return cmd_fixedpoint(a);
         if (cmd == "export-vectors") return cmd_export_vectors(a);
         std::cerr << "unknown command: " << cmd << "\n";
