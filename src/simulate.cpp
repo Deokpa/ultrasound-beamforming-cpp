@@ -46,7 +46,12 @@ Acquisition simulate(const std::vector<Scatterer>& scatterers, const SimParams& 
                 const double sin_phi = (s.x - xe) / r, cos_phi = s.z / r;
                 const double arg = std::numbers::pi * p.elem_width * sin_phi / lambda;
                 const double dir = (std::abs(arg) < 1e-9 ? 1.0 : std::sin(arg) / arg) * cos_phi;
-                const double amp = s.amp * dir;
+                double amp = s.amp * dir;
+                if (p.attenuation_db_cm_mhz > 0.0) {
+                    // Path length = c * time of flight (transmit + receive), in cm.
+                    const double path_cm = tof * p.c * 100.0;
+                    amp *= std::pow(10.0, -p.attenuation_db_cm_mhz * (p.f0 * 1e-6) * path_cm / 20.0);
+                }
                 const auto i0 = static_cast<long long>(std::ceil((tof - support) * p.fs));
                 const auto i1 = static_cast<long long>(std::floor((tof + support) * p.fs));
                 for (long long i = std::max(0LL, i0); i <= i1 && i < static_cast<long long>(acq.n_samp); ++i) {

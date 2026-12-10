@@ -4,10 +4,13 @@
 //   usbf run --in data.h5 --out results/<name> [--methods das,das_cf,...] [--fnum 1.5] [--dr 60]
 //   usbf fixedpoint --in data.h5 [--out table.md]      bit-width sweep of the fixed-point DAS
 //   usbf export-vectors --out dir                      FPGA test vectors for a small synthetic case
+//   usbf bmode --in data.h5 --out img.pgm [--method das] [--tgc-alpha 0.5] [--tgc 10:0,30:6]
+//              [--dr 60] [--gain 0] [--pixel 0.1]      TGC -> envelope -> log -> 8-bit -> scan conversion
 //
 // `run` beamforms every method on the same grid, computes the envelope and the metrics and writes
 // <out>/images.h5 and <out>/metrics.json.
 #include "usbf/beamform.hpp"
+#include "usbf/bmode.hpp"
 #include "usbf/fixed_point.hpp"
 #include "usbf/io.hpp"
 #include "usbf/metrics.hpp"
@@ -17,6 +20,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -74,6 +78,7 @@ int cmd_simulate(const Args& a) {
     p.mode = get(a, "mode", "pw") == "pa" ? Mode::Photoacoustic : Mode::PlaneWave;
     p.angles_deg = parse_range(get(a, "angles", "-10:2:10"));
     if (a.count("snr")) p.snr_db = std::stod(a.at("snr"));
+    p.attenuation_db_cm_mhz = std::stod(get(a, "atten", "0"));
     p.seed = std::stoull(get(a, "seed", "1"));
     const std::string phantom = get(a, "phantom", "points");
 
@@ -266,11 +271,74 @@ int cmd_export_vectors(const Args& a) {
     return 0;
 }
 
+// B-mode display chain on one beamformer. Prints the mean speckle brightness per 5 mm depth band
+// before and after TGC, which is what a sonographer flattens with the TGC sliders.
+int cmd_bmode(const Args& a) {
+    const Acquisition acq = io::read_acquisition(get(a, "in", "data.h5"));
+    double z_max = 0.0;
+    for (double z : acq.point_z) z_max = std::max(z_max, z + 5e-3);
+    for (std::size_t i = 0; i < acq.cyst_z.size(); ++i) z_max = std::max(z_max, acq.cyst_z[i] + 2.5 * acq.cyst_r[i]);
+    if (z_max == 0.0) z_max = 40e-3;
+    const double half = 0.5 * acq.aperture_length();
+    const Grid grid = Grid::uniform(-half, half, acq.wavelength() / 3, std::stod(get(a, "zmin", "5e-3")), z_max,
+                                    acq.wavelength() / 16);
+    BeamformParams bp;
+    bp.f_number = std::stod(get(a, "fnum", "1.5"));
+    Image rf = beamform(acq, grid, *make_combiner(get(a, "method", "das")), bp);
+
+    Tgc tgc;
+    tgc.alpha_db_cm_mhz = std::stod(get(a, "tgc-alpha", "0"));
+    for (const auto& kv : split(get(a, "tgc", ""), ',')) {
+        if (kv.empty()) continue;
+        const auto c = kv.find(':');
+        if (c == std::string::npos) throw std::invalid_argument("--tgc expects depth_mm:gain_db pairs");
+        tgc.curve.emplace_back(std::stod(kv.substr(0, c)) * 1e-3, std::stod(kv.substr(c + 1)));
+    }
+    std::sort(tgc.curve.begin(), tgc.curve.end());
+    const bool two_way = acq.mode == Mode::PlaneWave;
+
+    auto band_means = [&](const Image& env) {
+        const Image db = log_compress(env, BModeParams{120.0, 0.0, true});
+        std::vector<double> out;
+        for (double z0 = grid.z.front(); z0 + 5e-3 <= grid.z.back() + 1e-9; z0 += 5e-3) {
+            double s = 0;
+            std::size_t n = 0;
+            for (std::size_t ix = 0; ix < grid.nx(); ++ix)
+                for (std::size_t iz = 0; iz < grid.nz(); ++iz)
+                    if (grid.z[iz] >= z0 && grid.z[iz] < z0 + 5e-3) { s += db.at(ix, iz); ++n; }
+            out.push_back(n ? s / n : NAN);
+        }
+        return out;
+    };
+    const auto before = band_means(envelope(rf));
+    apply_tgc(rf, grid, tgc, acq.f0, two_way);
+    const Image env = envelope(rf);
+    const auto after = band_means(env);
+
+    BModeParams bm;
+    bm.dynamic_range_db = std::stod(get(a, "dr", "60"));
+    bm.gain_db = std::stod(get(a, "gain", "0"));
+    const auto gray = to_gray8(log_compress(env, bm), bm.dynamic_range_db);
+    const LinearScanConverter sc(std::stod(get(a, "pixel", "0.1")) * 1e-3);
+    const DisplayImage disp = sc.convert(gray, grid);
+    const std::string out = get(a, "out", "bmode.pgm");
+    write_pgm(out, disp);
+
+    std::cout << "depth band [mm]   mean dB (no TGC)   mean dB (TGC)\n";
+    for (std::size_t i = 0; i < before.size(); ++i) {
+        const double z0 = (grid.z.front() + 5e-3 * static_cast<double>(i)) * 1e3;
+        std::printf("  %5.1f-%5.1f      %8.1f           %8.1f\n", z0, z0 + 5.0, before[i], after[i]);
+    }
+    std::cout << "wrote " << out << " (" << disp.width << " x " << disp.height << " px, "
+              << disp.pixel_size * 1e3 << " mm/px)\n";
+    return 0;
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
     if (argc < 2) {
-        std::cerr << "usage: usbf simulate|run|fixedpoint|export-vectors [--options]\n";
+        std::cerr << "usage: usbf simulate|run|bmode|fixedpoint|export-vectors [--options]\n";
         return 2;
     }
     try {
@@ -278,6 +346,7 @@ int main(int argc, char** argv) {
         const Args a = parse(argc, argv, 2);
         if (cmd == "simulate") return cmd_simulate(a);
         if (cmd == "run") return cmd_run(a);
+        if (cmd == "bmode") return cmd_bmode(a);
         if (cmd == "fixedpoint") return cmd_fixedpoint(a);
         if (cmd == "export-vectors") return cmd_export_vectors(a);
         std::cerr << "unknown command: " << cmd << "\n";

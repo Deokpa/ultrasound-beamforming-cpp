@@ -23,7 +23,8 @@ add_library(usbf
   src/metrics.cpp
   src/simulate.cpp
   src/io.cpp
-  src/fixed_point.cpp)
+  src/fixed_point.cpp
+  src/bmode.cpp)
 target_include_directories(usbf PUBLIC include)
 target_include_directories(usbf PRIVATE ${HDF5_INCLUDE_DIRS})
 target_link_libraries(usbf PRIVATE ${HDF5_C_LIBRARIES})
@@ -67,7 +68,8 @@ if(USBF_BUILD_TESTS)
     tests/test_metrics.cpp
     tests/test_beamform.cpp
     tests/test_io.cpp
-    tests/test_fixed_point.cpp)
+    tests/test_fixed_point.cpp
+    tests/test_bmode.cpp)
   target_link_libraries(usbf_tests PRIVATE usbf GTest::gtest_main)
   include(GoogleTest)
   gtest_discover_tests(usbf_tests)

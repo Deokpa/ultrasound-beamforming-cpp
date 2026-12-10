@@ -26,6 +26,9 @@ struct SimParams {
     double c = 1540.0;
     std::vector<double> angles_deg{0.0};
     double max_depth = 50e-3;
+    // Frequency-dependent attenuation [dB/(cm MHz)], applied at f0 along the full propagation path
+    // (narrow-band approximation). Soft tissue: ~0.5. 0 disables it.
+    double attenuation_db_cm_mhz = 0.0;
     double snr_db = std::numeric_limits<double>::infinity(); // AWGN, relative to mean channel power
     std::uint64_t seed = 1;
 };
