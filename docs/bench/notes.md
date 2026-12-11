@@ -12,9 +12,23 @@
   Same run, same machine: **3.0x on 4 threads (333 -> 110 ms), 3.8x on 1 thread (1248 -> 331 ms)**.
 * Thread scaling dropped from 3.7x (v0) to 3.0x (v1): with the arithmetic gone, the remaining
   cost is the gather of RF samples, `channel(tx, e)` jumps by n_elem x n_samp floats (~2 MB)
-  between transmits, so the kernel is now memory bound. That is the target of v2 (layout and
-  tiling).
-* With the delay engine 3x cheaper the combiners become visible: pDAS with p = 3 (`cbrt` per
+  between transmits, so the kernel is now memory bound. That is the target of v2.
+* **v2** (loop reordering over depth tiles): same arithmetic as v1, so the output is identical,
+  but each work item is a tile of 64 consecutive depths in one column, walked element ->
+  transmit -> depth. For a fixed (element, transmit) the sample indices of consecutive depths
+  increase monotonically, so every RF channel is read as a short forward stream instead of one
+  sample per 2 MB jump; the tile's channel vectors (64 x 128 floats = 32 KB) stay in L1/L2 until
+  the combiner runs. Same run: **5.7x vs v0 and 1.9x vs v1 on 4 threads (366 -> 121 -> 64.7 ms),
+  5.1x vs v0 on 1 thread (1414 -> 277 ms)**. Thread scaling in this run: v1 3.4x
+  (406.7 / 120.8), v2 4.3x (277.3 / 64.7) on 4 cores, and v2 gains more over v1 with 4 threads
+  (1.87x) than with 1 (1.47x): the per-pixel loop was limited by shared memory traffic, which the
+  tiled loop no longer is.
+* Tile size (4 threads, best of 5): 1 -> 141 ms, 4 -> 81, 16 -> 65, 32 -> 68, 64 -> 65,
+  128 -> 66, 256 -> 61, 1024 -> 67 ms. Anything from 16 depths up is on the plateau; tile 1 is the
+  v1 access pattern plus per-item overhead. Default 64.
+* Adaptive combiners on the standard frame: MV 251 ms (3.9x DAS), EIGMV 2.1 s (33x DAS); for
+  these the per-pixel linear algebra, not the delay engine, is the cost.
+* With the delay engine 3x cheaper (v1) the combiners become visible: pDAS with p = 3 (`cbrt` per
   channel) is ~30 % slower than DAS; CF, SCF, DMAS and F-DMAS stay within noise of DAS.
 * The v0 column of `v0.json` (312 ms) was measured on another day; the same VM type now gives
   333 ms for the identical kernel. That is why each run times the v0 kernel itself.
