@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <random>
 #include <cstdio>
 
 using namespace usbf;
@@ -32,12 +33,15 @@ Grid local_grid(double x0, double z0, double lambda) {
 class AllMethods : public ::testing::TestWithParam<std::string> {};
 
 TEST_P(AllMethods, PointTargetIsFocusedAtTheRightPlace) {
+    // Coherence images (SLSC) do not localise a noise-free point: every echo is fully coherent,
+    // sidelobes included. They are tested on their own properties below.
+    if (make_combiner(GetParam())->output_is_amplitude()) GTEST_SKIP() << "coherence image";
     const double x0 = 2e-3, z0 = 18e-3;
     for (Mode mode : {Mode::PlaneWave, Mode::Photoacoustic}) {
         const Acquisition acq = simulate(point_phantom({x0}, {z0}), small_probe(mode));
         const Grid g = local_grid(x0, z0, acq.wavelength());
         const auto comb = make_combiner(GetParam());
-        const Image env = envelope(beamform(acq, g, *comb));
+        const Image env = detect(beamform(acq, g, *comb), *comb);
         const auto r = measure_psf(env, g, x0, z0, 1.5e-3);
         ASSERT_TRUE(r.valid) << GetParam();
         EXPECT_NEAR(r.peak_x, x0, acq.wavelength() / 4) << GetParam();
@@ -68,7 +72,8 @@ TEST(Beamform, NonlinearMethodsLowerTheSidelobes) {
     const Acquisition acq = simulate(point_phantom({0.0}, {z0}), small_probe(Mode::PlaneWave));
     Grid g = Grid::uniform(-6e-3, 6e-3, acq.wavelength() / 4, z0 - 1e-3, z0 + 1e-3, acq.wavelength() / 8);
     auto sidelobe_db = [&](const std::string& m) {
-        const Image env = envelope(beamform(acq, g, *make_combiner(m)));
+        const auto cm = make_combiner(m);
+        const Image env = detect(beamform(acq, g, *cm), *cm);
         const float peak = *std::max_element(env.data.begin(), env.data.end());
         float off = 0.0f; // max beyond 2 mm laterally
         for (std::size_t ix = 0; ix < g.nx(); ++ix)
@@ -166,7 +171,8 @@ TEST(MinimumVariance, ResolvesTwoPointsThatDasMerges) {
     const Acquisition acq = simulate(point_phantom({-sep / 2, sep / 2}, {z0, z0}), sp);
     const Grid g = Grid::uniform(-1.5e-3, 1.5e-3, 0.02e-3, z0 - 0.3e-3, z0 + 0.3e-3, acq.wavelength() / 16);
     auto dip_db = [&](const std::string& m) {
-        const Image env = envelope(beamform(acq, g, *make_combiner(m)));
+        const auto cm = make_combiner(m);
+        const Image env = detect(beamform(acq, g, *cm), *cm);
         std::vector<float> lat(g.nx(), 0.0f); // max over depth per column
         for (std::size_t ix = 0; ix < g.nx(); ++ix)
             for (std::size_t iz = 0; iz < g.nz(); ++iz) lat[ix] = std::max(lat[ix], env.at(ix, iz));
@@ -188,7 +194,8 @@ TEST(MinimumVariance, EigenspaceProjectionLowersTheBackground) {
     const Acquisition acq = simulate(point_phantom({0.0}, {z0}), small_probe(Mode::PlaneWave));
     Grid g = Grid::uniform(-5e-3, 5e-3, acq.wavelength() / 4, z0 - 1e-3, z0 + 1e-3, acq.wavelength() / 8);
     auto off_db = [&](const std::string& m) {
-        const Image env = envelope(beamform(acq, g, *make_combiner(m)));
+        const auto cm = make_combiner(m);
+        const Image env = detect(beamform(acq, g, *cm), *cm);
         const float peak = *std::max_element(env.data.begin(), env.data.end());
         double off = 0.0;
         std::size_t n = 0;
@@ -199,4 +206,69 @@ TEST(MinimumVariance, EigenspaceProjectionLowersTheBackground) {
     };
     const double mv = off_db("mv"), eig = off_db("eigmv");
     EXPECT_LT(eig, mv - 3.0) << "MV " << mv << " dB, EIGMV " << eig << " dB";
+}
+
+TEST(Slsc, FullyCoherentChannelsGiveTheNumberOfLags) {
+    // Identical channels: R(m) = 1 for every lag, so SLSC = M = round(0.2 N).
+    const std::size_t ne = 40, rows = 17;
+    std::vector<float> s(rows * ne), w(rows * ne, 1.0f);
+    std::vector<std::size_t> na(rows, ne);
+    for (std::size_t r = 0; r < rows; ++r)
+        for (std::size_t e = 0; e < ne; ++e) s[r * ne + e] = std::sin(0.7f * static_cast<float>(r));
+    const auto slsc = make_combiner("slsc");
+    float out = 0.0f;
+    slsc->combine_rows(ChannelTile{s.data(), w.data(), na.data(), ne, rows}, 8, 1, &out);
+    EXPECT_NEAR(out, 8.0f, 1e-4f);
+}
+
+TEST(Slsc, IncoherentNoiseGivesNearZero) {
+    const std::size_t ne = 64, rows = 17;
+    std::mt19937_64 rng(5);
+    std::normal_distribution<float> nd;
+    std::vector<float> s(rows * ne), w(rows * ne, 1.0f);
+    std::vector<std::size_t> na(rows, ne);
+    for (auto& v : s) v = nd(rng);
+    float out = 0.0f;
+    make_combiner("slsc")->combine_rows(ChannelTile{s.data(), w.data(), na.data(), ne, rows}, 8, 1, &out);
+    EXPECT_LT(out, 0.15f * 13.0f); // M = 13 lags; independent channels average to ~0
+}
+
+TEST(Slsc, KeepsCystContrastInChannelNoise) {
+    // Speckle with a 3 mm anechoic cyst, channel SNR 0 dB: DAS fills the cyst with noise, SLSC
+    // does not because noise is spatially incoherent (Lediju et al. 2011).
+    SimParams sp = small_probe(Mode::PlaneWave);
+    sp.angles_deg = {-4.0, 0.0, 4.0};
+    sp.snr_db = 0.0;
+    const double cz = 16e-3, r = 3e-3;
+    const auto ph = cyst_phantom(-7e-3, 7e-3, 10e-3, 22e-3, 5.0, {0.0}, {cz}, {r}, 2);
+    const Acquisition acq = simulate(ph, sp);
+    const double lam = acq.wavelength();
+    const Grid g = Grid::uniform(-6e-3, 6e-3, lam / 3, 11e-3, 21e-3, lam / 16);
+    auto g_cnr = [&](const std::string& m) {
+        const auto cm = make_combiner(m);
+        const Image img = detect(beamform(acq, g, *cm), *cm);
+        return gcnr(sample_disc(img, g, 0.0, cz, 0.8 * r), sample_annulus(img, g, 0.0, cz, 1.2 * r, 1.8 * r));
+    };
+    const double das = g_cnr("das"), slsc = g_cnr("slsc");
+    EXPECT_GT(slsc, das + 0.15) << "DAS " << das << ", SLSC " << slsc;
+}
+
+TEST(Slsc, ResultDoesNotDependOnTheDepthTiling) {
+    // The axial kernel crosses tile boundaries through the halo rows: any tile size gives the
+    // same image.
+    SimParams sp = small_probe(Mode::PlaneWave);
+    const Acquisition acq = simulate(cyst_phantom(-4e-3, 4e-3, 12e-3, 20e-3, 5.0, {}, {}, {}, 4), sp);
+    const double lam = acq.wavelength();
+    const Grid g = Grid::uniform(-3e-3, 3e-3, lam / 2, 13e-3, 19e-3, lam / 16);
+    const auto cm = make_combiner("slsc");
+    BeamformParams bp;
+    bp.tile_z = 100000;
+    const Image ref = beamform(acq, g, *cm, bp);
+    for (std::size_t t : {1u, 7u, 64u}) {
+        bp.tile_z = t;
+        const Image a = beamform(acq, g, *cm, bp);
+        float diff = 0.0f;
+        for (std::size_t i = 0; i < a.data.size(); ++i) diff = std::max(diff, std::abs(a.data[i] - ref.data[i]));
+        EXPECT_LT(diff, 1e-4f) << "tile " << t;
+    }
 }
