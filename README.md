@@ -34,7 +34,7 @@ plane-wave compounding, f-number-limited receive aperture and explicit speed-of-
 | ✅ | Bit-accurate fixed-point DAS (FPGA golden model, test-vector export) | 5 |
 | ✅ | B-mode chain: TGC, envelope, log compression, gray mapping, scan conversion | – |
 | ✅ | Colour/power Doppler: regression clutter filter, Kasai and Loupas 2-D autocorrelation | – |
-| 🔜 | MV, EIGMV (subarray averaging, diagonal loading) | 9, 10 |
+| ✅ | MV and EIGMV (subarray averaging, diagonal loading, signal-subspace projection) | 9, 10 |
 | 🔜 | SLSC, GSC | 11, 12 |
 | 🔜 | SNRD weighting | 17 |
 | 🔜 | Fourier-domain (plane-wave f-k migration) | 14 |
@@ -71,13 +71,15 @@ Full numbers: [docs/benchmarks.md](docs/benchmarks.md).
 <!-- results-table:begin -->
 | Method | Lateral FWHM [mm] | Axial FWHM [mm] | SBR | CNR | gCNR | Time [s] |
 |---|---|---|---|---|---|---|
-| DAS | 0.861 | 0.236 | 105.6 | 3.04 | 0.96 | 2.09 |
-| DAS+CF | 0.693 | 0.236 | 857.5 | 3.05 | 0.96 | 2.10 |
-| DAS+SCF | 0.501 | 0.213 | 400.1 | 1.97 | 0.88 | 2.05 |
-| pDAS (p=2) | 0.652 | 0.238 | 501.0 | 3.21 | 0.97 | 2.25 |
-| pDAS (p=3) | 0.591 | 0.237 | 646.7 | 1.86 | 0.90 | 2.27 |
-| DMAS | 0.735 | 0.084 | 35.0 | 1.16 | 0.62 | 2.14 |
-| F-DMAS | 0.664 | 0.227 | 358.7 | 2.88 | 0.96 | 2.16 |
+| DAS | 0.861 | 0.236 | 105.6 | 3.04 | 0.96 | 0.58 |
+| DAS+CF | 0.693 | 0.236 | 857.5 | 3.05 | 0.96 | 0.59 |
+| DAS+SCF | 0.501 | 0.213 | 400.1 | 1.97 | 0.88 | 0.61 |
+| pDAS (p=2) | 0.652 | 0.238 | 501.0 | 3.21 | 0.97 | 0.71 |
+| pDAS (p=3) | 0.591 | 0.237 | 646.7 | 1.86 | 0.90 | 0.71 |
+| DMAS | 0.735 | 0.084 | 35.0 | 1.16 | 0.62 | 0.60 |
+| F-DMAS | 0.664 | 0.227 | 358.7 | 2.88 | 0.96 | 0.63 |
+| MV | 0.222 | 0.135 | 40.0 | 1.61 | 0.76 | 1.96 |
+| EIGMV | 0.223 | 0.141 | 126.2 | 2.85 | 0.94 | 31.44 |
 <!-- results-table:end -->
 
 ![Point targets](docs/results/fieldii_points.png)
@@ -88,6 +90,10 @@ Observations so far:
   SBR, as reported for photoacoustics by Prakash et al.
 * In speckle the picture changes: SCF, pDAS (p=3) and unfiltered DMAS darken and fragment the
   speckle, so CNR/gCNR drop below DAS, while CF, pDAS (p=2) and F-DMAS keep gCNR ≈ 0.96.
+* The adaptive MV beamformer narrows the main lobe 3.9× (0.86 → 0.22 mm) but, without temporal
+  averaging, raises the background and loses cyst contrast (gCNR 0.76). Projecting its weights on
+  the signal subspace (EIGMV) keeps the resolution and restores gCNR to 0.94, at ~50× the cost of
+  DAS. Details: [docs/adaptive.md](docs/adaptive.md).
 * Unfiltered DMAS is kept on purpose: its baseband (DC) term smears every target axially, which is
   why the band-pass of F-DMAS around 2 f0 is required in pulse-echo ultrasound.
 
@@ -184,6 +190,12 @@ code (`src/combiners.cpp`) refer to Table 1 / Section 2.3 of [1].
 9. S. Bjærum, H. Torp, K. Kristoffersen, "Clutter filter design for ultrasound color flow imaging,"
    *IEEE Trans. Ultrason. Ferroelectr. Freq. Control* 49(2), 204–216 (2002).
    [doi:10.1109/58.985705](https://doi.org/10.1109/58.985705) — regression clutter filter.
+10. J.-F. Synnevåg, A. Austeng, S. Holm, "Adaptive beamforming applied to medical ultrasound
+   imaging," *IEEE Trans. Ultrason. Ferroelectr. Freq. Control* 54(8), 1606–1613 (2007).
+   [doi:10.1109/TUFFC.2007.431](https://doi.org/10.1109/TUFFC.2007.431) — MV.
+11. B. M. Asl, A. Mahloojifar, "Eigenspace-based minimum variance beamforming applied to medical
+   ultrasound imaging," *IEEE Trans. Ultrason. Ferroelectr. Freq. Control* 57(11), 2381–2390
+   (2010). [doi:10.1109/TUFFC.2010.1706](https://doi.org/10.1109/TUFFC.2010.1706) — EIGMV.
 
 The papers are cited, not redistributed: no PDF, figure or text from them is included in this
 repository. All figures here are produced by this code.
