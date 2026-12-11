@@ -59,16 +59,19 @@ def main() -> None:
         "",
         "## Same-run speed-up (quote these)",
         "",
-        "| Run | Threads | v0 kernel [ms] | Optimised [ms] | Speed-up |",
-        "|---|---|---|---|---|",
+        "| Run | Threads | v0 kernel [ms] | v1 kernel [ms] | This version [ms] | Speed-up vs v0 | vs v1 |",
+        "|---|---|---|---|---|---|---|",
     ]
     for tag, r in runs:
         rows = r["rows"]
-        for label, ref, opt in (("all", "reference_v0/das", "beamform/das"),
-                                ("1", "reference_v0_1thread/das", "beamform_1thread/das")):
+        for label, ref, v1, opt in (("all", "reference_v0/das", "kernel_v1/das", "beamform/das"),
+                                    ("1", "reference_v0_1thread/das", "kernel_v1_1thread/das",
+                                     "beamform_1thread/das")):
             if ref in rows and opt in rows:
-                lines.append(f"| {tag} | {label} | {rows[ref]['ms']:.1f} | {rows[opt]['ms']:.1f} | "
-                             f"{rows[ref]['ms'] / rows[opt]['ms']:.2f}x |")
+                v1c = f"{rows[v1]['ms']:.1f}" if v1 in rows else "–"
+                v1s = f"{rows[v1]['ms'] / rows[opt]['ms']:.2f}x" if v1 in rows else "–"
+                lines.append(f"| {tag} | {label} | {rows[ref]['ms']:.1f} | {v1c} | {rows[opt]['ms']:.1f} | "
+                             f"{rows[ref]['ms'] / rows[opt]['ms']:.2f}x | {v1s} |")
     lines += ["", "## All benchmarks", ""]
     lines += ["| Benchmark | " + " | ".join(f"{tag} [ms]" for tag, _ in runs) + " |",
               "|" + "---|" * (len(runs) + 1)]

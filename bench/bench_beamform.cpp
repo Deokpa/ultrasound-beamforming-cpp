@@ -57,12 +57,14 @@ void set_threads(int n) {
 #endif
 }
 
-void bm_beamform(benchmark::State& st, const std::string& method, int threads) {
+void bm_beamform(benchmark::State& st, const std::string& method, int threads, Kernel kernel) {
     const auto& w = workload();
     const auto comb = make_combiner(method);
+    BeamformParams bp;
+    bp.kernel = kernel;
     set_threads(threads);
     for (auto _ : st) {
-        Image img = beamform(w.acq, w.grid, *comb);
+        Image img = beamform(w.acq, w.grid, *comb, bp);
         benchmark::DoNotOptimize(img.data.data());
     }
     set_threads(max_threads());
@@ -89,7 +91,7 @@ void bm_reference(benchmark::State& st, int threads) {
 
 void bm_envelope(benchmark::State& st) {
     const auto& w = workload();
-    const Image rf = beamform(w.acq, w.grid, *make_combiner("das"));
+    const Image rf = beamform(w.acq, w.grid, *make_combiner("das"));  // default kernel
     for (auto _ : st) {
         Image env = envelope(rf);
         benchmark::DoNotOptimize(env.data.data());
@@ -108,9 +110,14 @@ void timed(benchmark::internal::Benchmark* b) {
 const int registered = [] {
     const int all = max_threads();
     for (const auto& m : available_methods())
-        benchmark::RegisterBenchmark(("beamform/" + m).c_str(), bm_beamform, m, all)
+        benchmark::RegisterBenchmark(("beamform/" + m).c_str(), bm_beamform, m, all, Kernel::V2Tiled)
             ->Apply(timed);
-    benchmark::RegisterBenchmark("beamform_1thread/das", bm_beamform, std::string("das"), 1)
+    benchmark::RegisterBenchmark("beamform_1thread/das", bm_beamform, std::string("das"), 1, Kernel::V2Tiled)
+        ->Apply(timed);
+    // Earlier optimisation steps, same run.
+    benchmark::RegisterBenchmark("kernel_v1/das", bm_beamform, std::string("das"), all, Kernel::V1Tables)
+        ->Apply(timed);
+    benchmark::RegisterBenchmark("kernel_v1_1thread/das", bm_beamform, std::string("das"), 1, Kernel::V1Tables)
         ->Apply(timed);
     benchmark::RegisterBenchmark("reference_v0/das", bm_reference, all)
         ->Apply(timed);

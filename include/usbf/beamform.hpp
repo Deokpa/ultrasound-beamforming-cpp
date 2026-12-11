@@ -16,10 +16,20 @@ namespace usbf {
 
 enum class Apodization { Boxcar, Hann, Tukey50 };
 
+// Delay-engine implementations, kept side by side so that every optimisation step can be tested
+// and benchmarked against the previous ones in the same run (docs/benchmarks.md).
+enum class Kernel {
+    V0Reference, // per-sample time of flight (beamform_reference)
+    V1Tables,    // transmit-delay tables, receive delay once per element, aperture-only loop
+    V2Tiled,     // v1 + loop reordering over depth tiles: streaming reads of each RF channel
+};
+
 struct BeamformParams {
     double f_number = 1.5;           // receive f-number (Perrot et al. 2021); <= 0 means full aperture
     Apodization apod = Apodization::Hann;
     double c = 0.0;                  // beamforming speed of sound; 0 = use Acquisition::c
+    Kernel kernel = Kernel::V2Tiled;
+    std::size_t tile_z = 64;         // V2: pixels per depth tile
 };
 
 // Delayed and transmit-compounded samples of one pixel, one entry per receive element.

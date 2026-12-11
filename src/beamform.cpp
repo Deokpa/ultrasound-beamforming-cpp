@@ -40,8 +40,6 @@ float apod_weight(Apodization a, double u /* in [-1, 1] */) {
     return 1.0f;
 }
 
-} // namespace
-
 // v1 delay engine: the time of flight separates into a transmit term that depends on (tx, x, z)
 // and a receive term that depends on (e, x, z):
 //     idx(tx, e) = fs * (d_tx(tx, x, z) / c - t0[tx])  +  fs * d_rx(e, x, z) / c
@@ -50,7 +48,7 @@ float apod_weight(Apodization a, double u /* in [-1, 1] */) {
 // steering sines and cosines once per frame), evaluates the receive term once per (pixel, element)
 // and loops only over the elements inside the f-number aperture. Same arithmetic in double, so the
 // output matches v0 to rounding.
-Image beamform(const Acquisition& acq, const Grid& grid, const Combiner& comb, const BeamformParams& p) {
+Image beamform_v1(const Acquisition& acq, const Grid& grid, const Combiner& comb, const BeamformParams& p) {
     acq.validate();
     const double c = p.c > 0 ? p.c : acq.c;
     const std::size_t ne = acq.n_elem, ns = acq.n_samp, ntx = acq.n_tx, nz = grid.nz();
@@ -121,6 +119,118 @@ Image beamform(const Acquisition& acq, const Grid& grid, const Combiner& comb, c
     }
     comb.postprocess(rf, acq, grid);
     return rf;
+}
+
+// v2: the same arithmetic as v1, reordered. v1 walks pixel -> element -> transmit, so consecutive
+// reads jump between channels (n_elem x n_samp floats, ~2 MB, between transmits). v2 takes a tile
+// of tile_z consecutive depths in one column and walks element -> transmit -> depth: for a fixed
+// (element, transmit) the sample indices of consecutive depths increase monotonically, so each RF
+// channel is read as a short forward stream and the hardware prefetcher can follow it. The
+// per-pixel channel vectors of the tile (tile_z x n_elem floats) stay in L1/L2 until the combiner
+// runs. This is also the order an FPGA uses: one channel FIFO per element, read sequentially.
+Image beamform_v2(const Acquisition& acq, const Grid& grid, const Combiner& comb, const BeamformParams& p) {
+    acq.validate();
+    const double c = p.c > 0 ? p.c : acq.c;
+    const std::size_t ne = acq.n_elem, ns = acq.n_samp, ntx = acq.n_tx, nz = grid.nz();
+    const std::size_t tz = std::max<std::size_t>(1, p.tile_z);
+    const double pitch = acq.pitch > 0 ? acq.pitch : (ne > 1 ? acq.elem_x[1] - acq.elem_x[0] : 1e-3);
+    const double fs_c = acq.fs / c;
+    const double idx_max = static_cast<double>(ns - 1);
+    Image rf(grid.nx(), nz);
+
+    std::vector<double> sin_t(ntx, 0.0), cos_t(ntx, 0.0), off_t(ntx, 0.0);
+    const bool pa = acq.mode == Mode::Photoacoustic;
+    const double half_l = 0.5 * acq.aperture_length();
+    for (std::size_t tx = 0; tx < ntx; ++tx) {
+        if (pa) continue;
+        sin_t[tx] = std::sin(acq.angles[tx]);
+        cos_t[tx] = std::cos(acq.angles[tx]);
+        off_t[tx] = half_l * std::abs(sin_t[tx]);
+    }
+    const auto& ex = acq.elem_x;
+    if (!std::is_sorted(ex.begin(), ex.end())) throw std::invalid_argument("beamform: elem_x must be ascending");
+
+    // Work items: (column, depth tile).
+    const std::size_t n_tiles_z = (nz + tz - 1) / tz;
+    const auto n_items = static_cast<long long>(grid.nx() * n_tiles_z);
+#pragma omp parallel
+    {
+        std::vector<float> s(tz * ne), w(tz * ne);  // [iz_local][e]
+        std::vector<std::size_t> n_active(tz);
+        std::vector<double> tx_idx(ntx * tz), rx(tz), half_a(tz);
+        std::vector<float> acc(tz);
+#pragma omp for schedule(dynamic, 4)
+        for (long long item = 0; item < n_items; ++item) {
+            const std::size_t ix = static_cast<std::size_t>(item) / n_tiles_z;
+            const std::size_t z0 = (static_cast<std::size_t>(item) % n_tiles_z) * tz;
+            const std::size_t nt = std::min(tz, nz - z0);
+            const double x = grid.x[ix];
+            for (std::size_t tx = 0; tx < ntx; ++tx)
+                for (std::size_t k = 0; k < nt; ++k) {
+                    const double z = grid.z[z0 + k];
+                    const double d_tx = pa ? 0.0 : x * sin_t[tx] + z * cos_t[tx] + off_t[tx];
+                    tx_idx[tx * tz + k] = d_tx * fs_c - acq.t0[tx] * acq.fs;
+                }
+            // Apodization of every (depth, element) of the tile and the union of the apertures.
+            std::fill(s.begin(), s.begin() + static_cast<std::ptrdiff_t>(nt * ne), 0.0f);
+            std::fill(w.begin(), w.begin() + static_cast<std::ptrdiff_t>(nt * ne), 0.0f);
+            std::size_t e_lo = ne, e_hi = 0;
+            for (std::size_t k = 0; k < nt; ++k) {
+                const double z = grid.z[z0 + k];
+                half_a[k] = p.f_number > 0 ? std::max(z / (2.0 * p.f_number), pitch) : 1e9;
+                const auto lo = static_cast<std::size_t>(std::lower_bound(ex.begin(), ex.end(), x - half_a[k]) - ex.begin());
+                const auto hi = static_cast<std::size_t>(std::upper_bound(ex.begin(), ex.end(), x + half_a[k]) - ex.begin());
+                n_active[k] = 0;
+                for (std::size_t e = lo; e < hi; ++e) {
+                    const double u = (ex[e] - x) / half_a[k];
+                    if (std::abs(u) > 1.0) continue;
+                    const float we = apod_weight(p.apod, u);
+                    if (we <= 0.0f) continue;
+                    w[k * ne + e] = we;
+                    ++n_active[k];
+                }
+                e_lo = std::min(e_lo, lo);
+                e_hi = std::max(e_hi, hi);
+            }
+            for (std::size_t e = e_lo; e < e_hi; ++e) {
+                for (std::size_t k = 0; k < nt; ++k) {
+                    rx[k] = w[k * ne + e] > 0.0f ? std::hypot(x - ex[e], grid.z[z0 + k]) * fs_c : -1.0;
+                    acc[k] = 0.0f;
+                }
+                for (std::size_t tx = 0; tx < ntx; ++tx) {
+                    const float* ch = acq.channel(tx, e);
+                    const double* ti = tx_idx.data() + tx * tz;
+                    for (std::size_t k = 0; k < nt; ++k) {
+                        if (rx[k] < 0.0) continue;
+                        const double idx = ti[k] + rx[k];
+                        if (idx < 0.0 || idx >= idx_max) continue;
+                        const auto i0 = static_cast<std::size_t>(idx);
+                        const float frac = static_cast<float>(idx - static_cast<double>(i0));
+                        acc[k] += ch[i0] + frac * (ch[i0 + 1] - ch[i0]);
+                    }
+                }
+                for (std::size_t k = 0; k < nt; ++k)
+                    if (rx[k] >= 0.0) s[k * ne + e] = acc[k];
+            }
+            for (std::size_t k = 0; k < nt; ++k) {
+                const std::span<const float> sk(s.data() + k * ne, ne), wk(w.data() + k * ne, ne);
+                rf.at(ix, z0 + k) = n_active[k] ? comb.combine(PixelChannels{sk, wk, n_active[k]}) : 0.0f;
+            }
+        }
+    }
+    comb.postprocess(rf, acq, grid);
+    return rf;
+}
+
+} // namespace
+
+Image beamform(const Acquisition& acq, const Grid& grid, const Combiner& comb, const BeamformParams& p) {
+    switch (p.kernel) {
+    case Kernel::V0Reference: return beamform_reference(acq, grid, comb, p);
+    case Kernel::V1Tables: return beamform_v1(acq, grid, comb, p);
+    case Kernel::V2Tiled: return beamform_v2(acq, grid, comb, p);
+    }
+    throw std::invalid_argument("beamform: unknown kernel");
 }
 
 } // namespace usbf

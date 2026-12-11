@@ -109,7 +109,7 @@ struct RefCase {
 
 class MatchesReference : public ::testing::TestWithParam<RefCase> {};
 
-TEST_P(MatchesReference, OptimisedKernelEqualsV0) {
+TEST_P(MatchesReference, OptimisedKernelsEqualV0) {
     const auto& rc = GetParam();
     SimParams sp = small_probe(rc.mode);
     sp.angles_deg = {-6.0, 0.0, 4.0};
@@ -120,16 +120,23 @@ TEST_P(MatchesReference, OptimisedKernelEqualsV0) {
     bp.apod = rc.apod;
     bp.f_number = rc.f_number;
     const auto comb = make_combiner(rc.method);
-    const Image a = beamform(acq, g, *comb, bp);
     const Image b = beamform_reference(acq, g, *comb, bp);
-    ASSERT_EQ(a.data.size(), b.data.size());
-    float mx = 0.0f, diff = 0.0f;
-    for (std::size_t i = 0; i < a.data.size(); ++i) {
-        mx = std::max(mx, std::abs(b.data[i]));
-        diff = std::max(diff, std::abs(a.data[i] - b.data[i]));
+    // Every optimised kernel, and v2 with tiles that do and do not divide the depth count.
+    struct K { Kernel k; std::size_t tile; };
+    for (const K kk : {K{Kernel::V1Tables, 0}, K{Kernel::V2Tiled, 1}, K{Kernel::V2Tiled, 7},
+                       K{Kernel::V2Tiled, 64}, K{Kernel::V2Tiled, 100000}}) {
+        bp.kernel = kk.k;
+        bp.tile_z = kk.tile;
+        const Image a = beamform(acq, g, *comb, bp);
+        ASSERT_EQ(a.data.size(), b.data.size());
+        float mx = 0.0f, diff = 0.0f;
+        for (std::size_t i = 0; i < a.data.size(); ++i) {
+            mx = std::max(mx, std::abs(b.data[i]));
+            diff = std::max(diff, std::abs(a.data[i] - b.data[i]));
+        }
+        ASSERT_GT(mx, 0.0f);
+        EXPECT_LT(diff / mx, 1e-5) << rc.method << " kernel " << static_cast<int>(kk.k) << " tile " << kk.tile;
     }
-    ASSERT_GT(mx, 0.0f);
-    EXPECT_LT(diff / mx, 1e-5) << rc.method;
 }
 
 INSTANTIATE_TEST_SUITE_P(
