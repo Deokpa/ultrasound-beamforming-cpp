@@ -35,7 +35,8 @@ plane-wave compounding, f-number-limited receive aperture and explicit speed-of-
 | ✅ | B-mode chain: TGC, envelope, log compression, gray mapping, scan conversion | – |
 | ✅ | Colour/power Doppler: regression clutter filter, Kasai and Loupas 2-D autocorrelation | – |
 | ✅ | MV and EIGMV (subarray averaging, diagonal loading, signal-subspace projection) | 9, 10 |
-| 🔜 | SLSC, GSC | 11, 12 |
+| ✅ | SLSC (short-lag spatial coherence, axial kernel across depth tiles) | 11 |
+| 🔜 | GSC | 12 |
 | 🔜 | SNRD weighting | 17 |
 | 🔜 | Fourier-domain (plane-wave f-k migration) | 14 |
 | 🔜 | UBP and TR (photoacoustic mode, k-Wave) | 6, 13 |
@@ -71,15 +72,16 @@ Full numbers: [docs/benchmarks.md](docs/benchmarks.md).
 <!-- results-table:begin -->
 | Method | Lateral FWHM [mm] | Axial FWHM [mm] | SBR | CNR | gCNR | Time [s] |
 |---|---|---|---|---|---|---|
-| DAS | 0.861 | 0.236 | 105.6 | 3.04 | 0.96 | 0.58 |
-| DAS+CF | 0.693 | 0.236 | 857.5 | 3.05 | 0.96 | 0.59 |
-| DAS+SCF | 0.501 | 0.213 | 400.1 | 1.97 | 0.88 | 0.61 |
-| pDAS (p=2) | 0.652 | 0.238 | 501.0 | 3.21 | 0.97 | 0.71 |
-| pDAS (p=3) | 0.591 | 0.237 | 646.7 | 1.86 | 0.90 | 0.71 |
-| DMAS | 0.735 | 0.084 | 35.0 | 1.16 | 0.62 | 0.60 |
-| F-DMAS | 0.664 | 0.227 | 358.7 | 2.88 | 0.96 | 0.63 |
-| MV | 0.222 | 0.135 | 40.0 | 1.61 | 0.76 | 1.96 |
-| EIGMV | 0.223 | 0.141 | 126.2 | 2.85 | 0.94 | 31.44 |
+| DAS | 0.861 | 0.236 | 105.6 | 3.04 | 0.96 | 0.47 |
+| DAS+CF | 0.693 | 0.236 | 857.5 | 3.05 | 0.96 | 0.47 |
+| DAS+SCF | 0.501 | 0.213 | 400.1 | 1.97 | 0.88 | 0.52 |
+| pDAS (p=2) | 0.652 | 0.238 | 501.0 | 3.21 | 0.97 | 0.67 |
+| pDAS (p=3) | 0.591 | 0.237 | 646.7 | 1.86 | 0.90 | 0.69 |
+| DMAS | 0.735 | 0.084 | 35.0 | 1.16 | 0.62 | 0.53 |
+| F-DMAS | 0.664 | 0.227 | 358.7 | 2.88 | 0.96 | 0.70 |
+| MV | 0.222 | 0.135 | 40.0 | 1.61 | 0.76 | 2.44 |
+| EIGMV | 0.223 | 0.141 | 126.2 | 2.85 | 0.94 | 39.05 |
+| SLSC | 1.950 | 1.786 | 72.3 | 10.11 | 1.00 | 1.08 |
 <!-- results-table:end -->
 
 ![Point targets](docs/results/fieldii_points.png)
@@ -94,6 +96,10 @@ Observations so far:
   averaging, raises the background and loses cyst contrast (gCNR 0.76). Projecting its weights on
   the signal subspace (EIGMV) keeps the resolution and restores gCNR to 0.94, at ~50× the cost of
   DAS. Details: [docs/adaptive.md](docs/adaptive.md).
+* SLSC images coherence instead of amplitude: cysts become black (CNR 10.1 vs 3.0 for DAS,
+  gCNR 1.00) and channel noise is suppressed (synthetic cyst at 0 dB channel SNR: gCNR 0.75 vs
+  0.50), but a point target is 2.3× wider because every echo of a single scatterer is coherent.
+  Details: [docs/slsc.md](docs/slsc.md).
 * Unfiltered DMAS is kept on purpose: its baseband (DC) term smears every target axially, which is
   why the band-pass of F-DMAS around 2 f0 is required in pulse-echo ultrasound.
 
@@ -196,6 +202,9 @@ code (`src/combiners.cpp`) refer to Table 1 / Section 2.3 of [1].
 11. B. M. Asl, A. Mahloojifar, "Eigenspace-based minimum variance beamforming applied to medical
    ultrasound imaging," *IEEE Trans. Ultrason. Ferroelectr. Freq. Control* 57(11), 2381–2390
    (2010). [doi:10.1109/TUFFC.2010.1706](https://doi.org/10.1109/TUFFC.2010.1706) — EIGMV.
+12. M. A. Lediju, G. E. Trahey, B. C. Byram, J. J. Dahl, "Short-lag spatial coherence of
+   backscattered echoes: imaging characteristics," *IEEE Trans. Ultrason. Ferroelectr. Freq.
+   Control* 58(7), 1377–1388 (2011). [doi:10.1109/TUFFC.2011.1957](https://doi.org/10.1109/TUFFC.2011.1957) — SLSC.
 
 The papers are cited, not redistributed: no PDF, figure or text from them is included in this
 repository. All figures here are produced by this code.

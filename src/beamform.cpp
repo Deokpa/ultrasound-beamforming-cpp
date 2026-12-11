@@ -150,33 +150,38 @@ Image beamform_v2(const Acquisition& acq, const Grid& grid, const Combiner& comb
     const auto& ex = acq.elem_x;
     if (!std::is_sorted(ex.begin(), ex.end())) throw std::invalid_argument("beamform: elem_x must be ascending");
 
-    // Work items: (column, depth tile).
+    // Work items: (column, depth tile). Combiners with an axial kernel get h extra rows on both
+    // sides of the tile (computed but not output), so tiles stay independent.
+    const std::size_t h = comb.axial_halfwidth();
+    const std::size_t cap = tz + 2 * h;
     const std::size_t n_tiles_z = (nz + tz - 1) / tz;
     const auto n_items = static_cast<long long>(grid.nx() * n_tiles_z);
 #pragma omp parallel
     {
-        std::vector<float> s(tz * ne), w(tz * ne);  // [iz_local][e]
-        std::vector<std::size_t> n_active(tz);
-        std::vector<double> tx_idx(ntx * tz), rx(tz), half_a(tz);
-        std::vector<float> acc(tz);
+        std::vector<float> s(cap * ne), w(cap * ne);  // [row][e]
+        std::vector<std::size_t> n_active(cap);
+        std::vector<double> tx_idx(ntx * cap), rx(cap), half_a(cap);
+        std::vector<float> acc(cap), out(tz);
 #pragma omp for schedule(dynamic, 4)
         for (long long item = 0; item < n_items; ++item) {
             const std::size_t ix = static_cast<std::size_t>(item) / n_tiles_z;
             const std::size_t z0 = (static_cast<std::size_t>(item) % n_tiles_z) * tz;
             const std::size_t nt = std::min(tz, nz - z0);
+            const std::size_t zs = z0 >= h ? z0 - h : 0;          // first computed row
+            const std::size_t nr = std::min(nz, z0 + nt + h) - zs; // computed rows
             const double x = grid.x[ix];
             for (std::size_t tx = 0; tx < ntx; ++tx)
-                for (std::size_t k = 0; k < nt; ++k) {
-                    const double z = grid.z[z0 + k];
+                for (std::size_t k = 0; k < nr; ++k) {
+                    const double z = grid.z[zs + k];
                     const double d_tx = pa ? 0.0 : x * sin_t[tx] + z * cos_t[tx] + off_t[tx];
-                    tx_idx[tx * tz + k] = d_tx * fs_c - acq.t0[tx] * acq.fs;
+                    tx_idx[tx * cap + k] = d_tx * fs_c - acq.t0[tx] * acq.fs;
                 }
             // Apodization of every (depth, element) of the tile and the union of the apertures.
-            std::fill(s.begin(), s.begin() + static_cast<std::ptrdiff_t>(nt * ne), 0.0f);
-            std::fill(w.begin(), w.begin() + static_cast<std::ptrdiff_t>(nt * ne), 0.0f);
+            std::fill(s.begin(), s.begin() + static_cast<std::ptrdiff_t>(nr * ne), 0.0f);
+            std::fill(w.begin(), w.begin() + static_cast<std::ptrdiff_t>(nr * ne), 0.0f);
             std::size_t e_lo = ne, e_hi = 0;
-            for (std::size_t k = 0; k < nt; ++k) {
-                const double z = grid.z[z0 + k];
+            for (std::size_t k = 0; k < nr; ++k) {
+                const double z = grid.z[zs + k];
                 half_a[k] = p.f_number > 0 ? std::max(z / (2.0 * p.f_number), pitch) : 1e9;
                 const auto lo = static_cast<std::size_t>(std::lower_bound(ex.begin(), ex.end(), x - half_a[k]) - ex.begin());
                 const auto hi = static_cast<std::size_t>(std::upper_bound(ex.begin(), ex.end(), x + half_a[k]) - ex.begin());
@@ -193,14 +198,14 @@ Image beamform_v2(const Acquisition& acq, const Grid& grid, const Combiner& comb
                 e_hi = std::max(e_hi, hi);
             }
             for (std::size_t e = e_lo; e < e_hi; ++e) {
-                for (std::size_t k = 0; k < nt; ++k) {
-                    rx[k] = w[k * ne + e] > 0.0f ? std::hypot(x - ex[e], grid.z[z0 + k]) * fs_c : -1.0;
+                for (std::size_t k = 0; k < nr; ++k) {
+                    rx[k] = w[k * ne + e] > 0.0f ? std::hypot(x - ex[e], grid.z[zs + k]) * fs_c : -1.0;
                     acc[k] = 0.0f;
                 }
                 for (std::size_t tx = 0; tx < ntx; ++tx) {
                     const float* ch = acq.channel(tx, e);
-                    const double* ti = tx_idx.data() + tx * tz;
-                    for (std::size_t k = 0; k < nt; ++k) {
+                    const double* ti = tx_idx.data() + tx * cap;
+                    for (std::size_t k = 0; k < nr; ++k) {
                         if (rx[k] < 0.0) continue;
                         const double idx = ti[k] + rx[k];
                         if (idx < 0.0 || idx >= idx_max) continue;
@@ -209,13 +214,12 @@ Image beamform_v2(const Acquisition& acq, const Grid& grid, const Combiner& comb
                         acc[k] += ch[i0] + frac * (ch[i0 + 1] - ch[i0]);
                     }
                 }
-                for (std::size_t k = 0; k < nt; ++k)
+                for (std::size_t k = 0; k < nr; ++k)
                     if (rx[k] >= 0.0) s[k * ne + e] = acc[k];
             }
-            for (std::size_t k = 0; k < nt; ++k) {
-                const std::span<const float> sk(s.data() + k * ne, ne), wk(w.data() + k * ne, ne);
-                rf.at(ix, z0 + k) = n_active[k] ? comb.combine(PixelChannels{sk, wk, n_active[k]}) : 0.0f;
-            }
+            const ChannelTile tile{s.data(), w.data(), n_active.data(), ne, nr};
+            comb.combine_rows(tile, z0 - zs, nt, out.data());
+            for (std::size_t k = 0; k < nt; ++k) rf.at(ix, z0 + k) = out[k];
         }
     }
     comb.postprocess(rf, acq, grid);
@@ -225,6 +229,8 @@ Image beamform_v2(const Acquisition& acq, const Grid& grid, const Combiner& comb
 } // namespace
 
 Image beamform(const Acquisition& acq, const Grid& grid, const Combiner& comb, const BeamformParams& p) {
+    // Axial-kernel combiners need the tiled engine (the per-pixel kernels see one depth at a time).
+    if (comb.axial_halfwidth() > 0) return beamform_v2(acq, grid, comb, p);
     switch (p.kernel) {
     case Kernel::V0Reference: return beamform_reference(acq, grid, comb, p);
     case Kernel::V1Tables: return beamform_v1(acq, grid, comb, p);

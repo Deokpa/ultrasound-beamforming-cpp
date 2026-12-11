@@ -39,6 +39,16 @@ struct PixelChannels {
     std::size_t n_active = 0;  // number of elements with w > 0
 };
 
+// Delayed channel data of consecutive depths in one image column (row-major [row][element]).
+// Used by combiners that average over an axial kernel (e.g. SLSC).
+struct ChannelTile {
+    const float* s = nullptr;  // rows x n_elem delayed samples
+    const float* w = nullptr;  // rows x n_elem apodization (0 = outside the aperture)
+    const std::size_t* n_active = nullptr; // per row
+    std::size_t n_elem = 0;
+    std::size_t rows = 0;
+};
+
 class Combiner {
 public:
     virtual ~Combiner() = default;
@@ -46,7 +56,25 @@ public:
     virtual float combine(const PixelChannels& px) const = 0;
     // Optional processing of the beamformed RF image (e.g. the band-pass of F-DMAS).
     virtual void postprocess(Image& /*rf*/, const Acquisition& /*acq*/, const Grid& /*grid*/) const {}
+    // Axial kernel half-width in pixels. > 0: the beamformer calls combine_rows() with this many
+    // extra rows of channel data above and below the rows to produce (clipped at the image edges).
+    virtual std::size_t axial_halfwidth() const { return 0; }
+    // Outputs for rows [first, first + count) of the tile. Default: combine() per row.
+    virtual void combine_rows(const ChannelTile& t, std::size_t first, std::size_t count, float* out) const {
+        for (std::size_t k = 0; k < count; ++k) {
+            const std::size_t r = first + k;
+            const std::span<const float> s(t.s + r * t.n_elem, t.n_elem), w(t.w + r * t.n_elem, t.n_elem);
+            out[k] = t.n_active[r] ? combine(PixelChannels{s, w, t.n_active[r]}) : 0.0f;
+        }
+    }
+    // true when the output is already a (non-negative) amplitude image rather than RF, e.g. a
+    // coherence image: detection must not apply the Hilbert envelope.
+    virtual bool output_is_amplitude() const { return false; }
 };
+
+// Detection after beamforming: envelope of the RF, or the clipped amplitude for combiners whose
+// output is not RF.
+Image detect(const Image& beamformed, const Combiner& comb);
 
 // Beamform `acq` on `grid` with one combiner. Returns the beamformed RF image (before envelope).
 Image beamform(const Acquisition& acq, const Grid& grid, const Combiner& comb, const BeamformParams& p = {});

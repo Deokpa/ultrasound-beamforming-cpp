@@ -185,7 +185,102 @@ private:
     double frac_, delta_, gamma_;
 };
 
+// Short-lag spatial coherence (Prakash et al. eq. 11; M. A. Lediju, G. E. Trahey, B. C. Byram,
+// J. J. Dahl, IEEE TUFFC 58(7) 1377-1388, 2011, doi:10.1109/TUFFC.2011.1957).
+//
+//   R(m) = 1/(N-m) sum_i  sum_k s_i(k) s_{i+m}(k) / sqrt( sum_k s_i(k)^2  sum_k s_{i+m}(k)^2 )
+//   SLSC = sum_{m=1..M} R(m),  M = round(Q N)
+//
+// over the N active (unapodized) channels and an axial kernel of 2h+1 depths. The output is a
+// coherence value, not RF: speckle and tissue are partially coherent, anechoic regions and noise
+// are not, independently of the echo amplitude.
+class Slsc final : public Combiner {
+public:
+    Slsc(double q, std::size_t halfwidth) : q_(q), h_(halfwidth) {}
+    std::string name() const override { return "slsc"; }
+    std::size_t axial_halfwidth() const override { return h_; }
+    bool output_is_amplitude() const override { return true; }
+    float combine(const PixelChannels& px) const override {
+        // One depth only (used by the per-pixel kernels): kernel of a single sample.
+        const std::size_t n_active = px.n_active;
+        std::vector<std::size_t> na{n_active};
+        std::vector<float> s(px.s.begin(), px.s.end()), w(px.w.begin(), px.w.end());
+        float out = 0.0f;
+        const ChannelTile t{s.data(), w.data(), na.data(), s.size(), 1};
+        rows(t, 0, 1, &out, 0);
+        return out;
+    }
+    void combine_rows(const ChannelTile& t, std::size_t first, std::size_t count, float* out) const override {
+        rows(t, first, count, out, h_);
+    }
+private:
+    void rows(const ChannelTile& t, std::size_t first, std::size_t count, float* out, std::size_t h) const {
+        const std::size_t ne = t.n_elem;
+        // Prefix sums along depth of s_i^2 and of s_i s_{i+m}: kernel sums in O(1) per row.
+        thread_local std::vector<double> e2, pm;
+        e2.assign((t.rows + 1) * ne, 0.0);
+        for (std::size_t r = 0; r < t.rows; ++r)
+            for (std::size_t i = 0; i < ne; ++i) {
+                const double v = t.s[r * ne + i];
+                e2[(r + 1) * ne + i] = e2[r * ne + i] + v * v;
+            }
+        // Active range of each output row and the largest lag needed.
+        std::size_t m_max = 0;
+        thread_local std::vector<std::size_t> lo, hi;
+        lo.assign(count, 0);
+        hi.assign(count, 0);
+        for (std::size_t k = 0; k < count; ++k) {
+            const float* w = t.w + (first + k) * ne;
+            std::size_t a = 0;
+            while (a < ne && w[a] <= 0.0f) ++a;
+            std::size_t b = ne;
+            while (b > a && w[b - 1] <= 0.0f) --b;
+            lo[k] = a;
+            hi[k] = b;
+            const std::size_t n = b - a;
+            m_max = std::max(m_max, std::min(n > 1 ? n - 1 : 0, lag(n)));
+            out[k] = 0.0f;
+        }
+        pm.assign((t.rows + 1) * ne, 0.0);
+        for (std::size_t m = 1; m <= m_max; ++m) {
+            for (std::size_t r = 0; r < t.rows; ++r)
+                for (std::size_t i = 0; i + m < ne; ++i)
+                    pm[(r + 1) * ne + i] = pm[r * ne + i] +
+                                           static_cast<double>(t.s[r * ne + i]) * t.s[r * ne + i + m];
+            for (std::size_t k = 0; k < count; ++k) {
+                const std::size_t n = hi[k] - lo[k];
+                if (n < 2 || m > std::min(n - 1, lag(n))) continue;
+                const std::size_t row = first + k;
+                const std::size_t r0 = row >= h ? row - h : 0, r1 = std::min(t.rows, row + h + 1);
+                double rm = 0.0;
+                std::size_t pairs = 0;
+                for (std::size_t i = lo[k]; i + m < hi[k]; ++i) {
+                    const double num = pm[r1 * ne + i] - pm[r0 * ne + i];
+                    const double d1 = e2[r1 * ne + i] - e2[r0 * ne + i];
+                    const double d2 = e2[r1 * ne + i + m] - e2[r0 * ne + i + m];
+                    if (d1 > 0.0 && d2 > 0.0) rm += num / std::sqrt(d1 * d2);
+                    ++pairs;
+                }
+                if (pairs) out[k] += static_cast<float>(rm / static_cast<double>(pairs));
+            }
+        }
+        for (std::size_t k = 0; k < count; ++k) out[k] = std::max(out[k], 0.0f);
+    }
+    std::size_t lag(std::size_t n) const {
+        return std::max<std::size_t>(1, static_cast<std::size_t>(std::lround(q_ * static_cast<double>(n))));
+    }
+    double q_;
+    std::size_t h_;
+};
+
 } // namespace
+
+Image detect(const Image& beamformed, const Combiner& comb) {
+    if (!comb.output_is_amplitude()) return envelope(beamformed);
+    Image out = beamformed;
+    for (auto& v : out.data) v = std::max(v, 0.0f);
+    return out;
+}
 
 std::unique_ptr<Combiner> make_combiner(const std::string& name) {
     if (name == "das") return std::make_unique<Das>();
@@ -195,13 +290,14 @@ std::unique_ptr<Combiner> make_combiner(const std::string& name) {
     if (name == "pdas3") return std::make_unique<PDas>(3.0);
     if (name == "dmas") return std::make_unique<Dmas>(false);
     if (name == "fdmas") return std::make_unique<Dmas>(true);
+    if (name == "slsc") return std::make_unique<Slsc>(0.2, 8);
     if (name == "mv") return std::make_unique<MinimumVariance>(false, 0.5, 0.01, 0.0);
     if (name == "eigmv") return std::make_unique<MinimumVariance>(true, 0.5, 0.01, 0.5);
     throw std::invalid_argument("unknown beamforming method: " + name);
 }
 
 std::vector<std::string> available_methods() {
-    return {"das", "das_cf", "das_scf", "pdas", "pdas3", "dmas", "fdmas", "mv", "eigmv"};
+    return {"das", "das_cf", "das_scf", "pdas", "pdas3", "dmas", "fdmas", "mv", "eigmv", "slsc"};
 }
 
 } // namespace usbf

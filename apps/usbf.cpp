@@ -154,7 +154,7 @@ int cmd_run(const Args& a) {
         const auto t0 = std::chrono::steady_clock::now();
         const Image rf = beamform(acq, grid, *comb, bp);
         const double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
-        Image env = envelope(rf);
+        Image env = detect(rf, *comb);
         const float mx = *std::max_element(env.data.begin(), env.data.end());
         for (auto& v : env.data) v /= (mx > 0 ? mx : 1.0f);
         writer.add(methods[m], env, secs);
