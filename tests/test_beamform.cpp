@@ -322,3 +322,51 @@ TEST(Simd, V3MatchesV2) {
         EXPECT_LT(diff / mx, 1e-5) << m;
     }
 }
+
+// ---- Noise robustness (usbf noise) ----
+
+TEST(Noise, AddAwgnReachesTheRequestedSnr) {
+    // SNR is defined against the mean power of all channel samples.
+    const Acquisition clean = simulate(point_phantom({0.0, 2e-3}, {12e-3, 18e-3}), small_probe(Mode::PlaneWave));
+    double ps = 0.0;
+    for (float v : clean.rf) ps += static_cast<double>(v) * v;
+    for (double snr : {20.0, 0.0, -10.0}) {
+        Acquisition a = clean;
+        add_awgn(a, snr, 7);
+        double pn = 0.0;
+        for (std::size_t i = 0; i < a.rf.size(); ++i) {
+            const double d = static_cast<double>(a.rf[i]) - clean.rf[i];
+            pn += d * d;
+        }
+        EXPECT_NEAR(10.0 * std::log10(ps / pn), snr, 0.1) << "requested " << snr << " dB";
+        Acquisition b = clean;
+        add_awgn(b, snr, 7);
+        EXPECT_EQ(a.rf, b.rf) << "same seed must give the same noise";
+    }
+}
+
+TEST(Noise, CoherenceWeightingLowersTheNoiseFloor) {
+    // A single point in strong channel noise: the coherence factor suppresses the incoherent noise
+    // floor far below DAS, while DAS's floor rises 1 dB per dB of added noise.
+    SimParams sp = small_probe(Mode::PlaneWave);
+    const Acquisition clean = simulate(point_phantom({0.0}, {15e-3}), sp);
+    const double lam = clean.wavelength();
+    const Grid g = Grid::uniform(-5e-3, 5e-3, lam / 3, 10e-3, 20e-3, lam / 8);
+    auto floor_db = [&](const Acquisition& acq, const std::string& m) {
+        const auto cm = make_combiner(m);
+        Image env = detect(beamform(acq, g, *cm), *cm);
+        const float mx = *std::max_element(env.data.begin(), env.data.end());
+        double s = 0.0;
+        std::size_t n = 0;
+        for (std::size_t ix = 0; ix < g.nx(); ++ix)
+            for (std::size_t iz = 0; iz < g.nz(); ++iz)
+                if (std::hypot(g.x[ix], g.z[iz] - 15e-3) > 3e-3) { s += env.at(ix, iz) / mx; ++n; }
+        return 20.0 * std::log10(s / static_cast<double>(n));
+    };
+    Acquisition m10 = clean, m20 = clean;
+    add_awgn(m10, -10.0, 3);
+    add_awgn(m20, -20.0, 3);
+    const double das10 = floor_db(m10, "das"), das20 = floor_db(m20, "das"), cf20 = floor_db(m20, "das_cf");
+    EXPECT_NEAR(das20 - das10, 10.0, 2.5) << "DAS floor should follow the noise level";
+    EXPECT_LT(cf20, das20 - 10.0) << "DAS " << das20 << " dB, CF " << cf20 << " dB";
+}
