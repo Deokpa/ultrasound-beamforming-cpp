@@ -21,7 +21,7 @@ import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
 
 LABELS = {
-    "das": "DAS", "das_cf": "DAS+CF", "das_scf": "DAS+SCF", "pdas": "pDAS (p=2)",
+    "das": "DAS", "das_cf": "DAS+CF", "das_scf": "DAS+SCF", "das_snrd": "DAS+SNRD", "pdas": "pDAS (p=2)",
     "pdas3": "pDAS (p=3)", "dmas": "DMAS", "fdmas": "F-DMAS", "mv": "MV", "eigmv": "EIGMV", "slsc": "SLSC",
 }
 TABLE_BEGIN, TABLE_END = "<!-- results-table:begin -->", "<!-- results-table:end -->"

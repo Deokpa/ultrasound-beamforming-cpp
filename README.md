@@ -29,6 +29,7 @@ plane-wave compounding, f-number-limited receive aperture and explicit speed-of-
 | ✅ | DAS (plane-wave compounding, Hann apodization, dynamic f-number) | 5 |
 | ✅ | DAS + coherence factor (CF) | 15 |
 | ✅ | DAS + sign coherence factor (SCF) | 19 |
+| ✅ | DAS + SNR-dependent coherence factor (SNRD) | 17 |
 | ✅ | pDAS (p = 2, 3) | 7 |
 | ✅ | DMAS and filtered DMAS (F-DMAS, band-pass at 2 f0) | 8 |
 | ✅ | Bit-accurate fixed-point DAS (FPGA golden model, test-vector export) | 5 |
@@ -37,7 +38,6 @@ plane-wave compounding, f-number-limited receive aperture and explicit speed-of-
 | ✅ | MV and EIGMV (subarray averaging, diagonal loading, signal-subspace projection) | 9, 10 |
 | ✅ | SLSC (short-lag spatial coherence, axial kernel across depth tiles) | 11 |
 | 🔜 | GSC | 12 |
-| 🔜 | SNRD weighting | 17 |
 | 🔜 | Fourier-domain (plane-wave f-k migration) | 14 |
 | 🔜 | UBP and TR (photoacoustic mode, k-Wave) | 6, 13 |
 
@@ -72,16 +72,17 @@ Full numbers: [docs/benchmarks.md](docs/benchmarks.md).
 <!-- results-table:begin -->
 | Method | Lateral FWHM [mm] | Axial FWHM [mm] | SBR | CNR | gCNR | Time [s] |
 |---|---|---|---|---|---|---|
-| DAS | 0.861 | 0.236 | 105.6 | 3.04 | 0.96 | 0.47 |
-| DAS+CF | 0.693 | 0.236 | 857.5 | 3.05 | 0.96 | 0.47 |
-| DAS+SCF | 0.501 | 0.213 | 400.1 | 1.97 | 0.88 | 0.52 |
-| pDAS (p=2) | 0.652 | 0.238 | 501.0 | 3.21 | 0.97 | 0.67 |
-| pDAS (p=3) | 0.591 | 0.237 | 646.7 | 1.86 | 0.90 | 0.69 |
-| DMAS | 0.735 | 0.084 | 35.0 | 1.16 | 0.62 | 0.53 |
-| F-DMAS | 0.664 | 0.227 | 358.7 | 2.88 | 0.96 | 0.70 |
-| MV | 0.222 | 0.135 | 40.0 | 1.61 | 0.76 | 2.44 |
-| EIGMV | 0.223 | 0.141 | 126.2 | 2.85 | 0.94 | 39.05 |
-| SLSC | 1.950 | 1.786 | 72.3 | 10.11 | 1.00 | 1.08 |
+| DAS | 0.861 | 0.236 | 105.6 | 3.04 | 0.96 | 0.28 |
+| DAS+CF | 0.693 | 0.236 | 857.5 | 3.05 | 0.96 | 0.30 |
+| DAS+SCF | 0.501 | 0.213 | 400.1 | 1.97 | 0.88 | 0.33 |
+| DAS+SNRD | 0.713 | 0.237 | 768.5 | 2.62 | 0.94 | 0.30 |
+| pDAS (p=2) | 0.652 | 0.238 | 501.0 | 3.21 | 0.97 | 0.41 |
+| pDAS (p=3) | 0.591 | 0.237 | 646.7 | 1.86 | 0.90 | 0.40 |
+| DMAS | 0.735 | 0.084 | 35.0 | 1.16 | 0.62 | 0.26 |
+| F-DMAS | 0.664 | 0.227 | 358.7 | 2.88 | 0.96 | 0.30 |
+| MV | 0.222 | 0.135 | 40.0 | 1.61 | 0.76 | 1.82 |
+| EIGMV | 0.223 | 0.141 | 126.2 | 2.85 | 0.94 | 33.54 |
+| SLSC | 1.950 | 1.786 | 72.3 | 10.11 | 1.00 | 0.72 |
 <!-- results-table:end -->
 
 ![Point targets](docs/results/fieldii_points.png)
@@ -94,12 +95,16 @@ Observations so far:
   speckle, so CNR/gCNR drop below DAS, while CF, pDAS (p=2) and F-DMAS keep gCNR ≈ 0.96.
 * The adaptive MV beamformer narrows the main lobe 3.9× (0.86 → 0.22 mm) but, without temporal
   averaging, raises the background and loses cyst contrast (gCNR 0.76). Projecting its weights on
-  the signal subspace (EIGMV) keeps the resolution and restores gCNR to 0.94, at ~50× the cost of
-  DAS. Details: [docs/adaptive.md](docs/adaptive.md).
+  the signal subspace (EIGMV) keeps the resolution and restores gCNR to 0.94, at ~120× the cost of
+  DAS with the v3 kernel (33.5 s vs 0.28 s). Details: [docs/adaptive.md](docs/adaptive.md).
 * SLSC images coherence instead of amplitude: cysts become black (CNR 10.1 vs 3.0 for DAS,
   gCNR 1.00) and channel noise is suppressed (synthetic cyst at 0 dB channel SNR: gCNR 0.75 vs
   0.50), but a point target is 2.3× wider because every echo of a single scatterer is coherent.
   Details: [docs/slsc.md](docs/slsc.md).
+* The SNR-dependent coherence factor (SNRD) softens CF where the channels are coherent: it sits
+  between DAS and CF in main-lobe width (0.71 mm) and cyst contrast (−32.7 dB vs −34.3 dB for CF);
+  on this clean data it does not beat CF on gCNR (0.94 vs 0.96).
+  Details: [docs/snrd.md](docs/snrd.md).
 * Unfiltered DMAS is kept on purpose: its baseband (DC) term smears every target axially, which is
   why the band-pass of F-DMAS around 2 f0 is required in pulse-echo ultrasound.
 
@@ -108,9 +113,9 @@ Observations so far:
 The same data with white noise added to every channel (20 → −30 dB channel SNR, 3 noise
 realisations). Channel SNR at which the cyst gCNR falls below 0.5:
 
-| DAS | DAS+CF | F-DMAS | p-DAS (p=3) | DMAS | MV | SLSC |
-|---|---|---|---|---|---|---|
-| −8.9 dB | −10.8 dB | −10.8 dB | −10.5 dB | −8.1 dB | −0.2 dB | **−17.0 dB** |
+| DAS | DAS+CF | DAS+SNRD | F-DMAS | p-DAS (p=3) | DMAS | MV | SLSC |
+|---|---|---|---|---|---|---|---|
+| −8.9 dB | −10.8 dB | −11.1 dB | −10.8 dB | −10.5 dB | −8.1 dB | −0.2 dB | **−17.0 dB** |
 
 SLSC tolerates about 8 dB more noise than DAS because noise is spatially incoherent. MV is the
 least robust: it estimates its covariance from a single pixel, so noise goes straight into the
@@ -228,6 +233,12 @@ code (`src/combiners.cpp`) refer to Table 1 / Section 2.3 of [1].
    alterations in the estimation of contrast," *IEEE Trans. Ultrason. Ferroelectr. Freq. Control*
    66(7), 1198–1208 (2019). [doi:10.1109/TUFFC.2019.2911267](https://doi.org/10.1109/TUFFC.2019.2911267)
    — why gCNR is used to compare nonlinear beamformers.
+14. Y.-H. Wang, P.-C. Li, "SNR-dependent coherence-based adaptive imaging for high-frame-rate
+   ultrasonic and photoacoustic imaging," *IEEE Trans. Ultrason. Ferroelectr. Freq. Control*
+   61(8), 1419–1432 (2014). [doi:10.1109/TUFFC.2014.3051](https://doi.org/10.1109/TUFFC.2014.3051) — SNRD.
+15. A. J. Zimbico et al., "Eigenspace generalized sidelobe canceller combined with SNR dependent
+   coherence factor for plane wave imaging," *BioMedical Engineering OnLine* 17 (2018).
+   [doi:10.1186/s12938-018-0541-1](https://doi.org/10.1186/s12938-018-0541-1) — SNRD parameters for plane waves.
 
 The papers are cited, not redistributed: no PDF, figure or text from them is included in this
 repository. All figures here are produced by this code.

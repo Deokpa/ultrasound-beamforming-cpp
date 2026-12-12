@@ -14,7 +14,7 @@ python3 scripts/plot_noise.py --points docs/results/noise_fieldii_points.csv \
     --cyst docs/results/noise_fieldii_cyst.csv --out docs/results
 ```
 
-The sweep is 9 methods × 19 runs × 2 datasets and takes a few minutes on a 4-core VM. EIGMV is left out by default (31 s per frame); add it with `--methods`.
+The sweep is 10 methods × 19 runs × 2 datasets and takes a few minutes on a 4-core VM. EIGMV is left out by default (31 s per frame); add it with `--methods`.
 
 ## Definitions
 
@@ -42,6 +42,7 @@ The sweep is 9 methods × 19 runs × 2 datasets and takes a few minutes on a 4-c
 | DAS | 0.96 | 0.84 | 0.46 | 0.10 | −8.9 dB |
 | DAS+CF | 0.96 | 0.87 | 0.53 | 0.13 | −10.8 dB |
 | DAS+SCF | 0.88 | 0.82 | 0.52 | 0.13 | −10.5 dB |
+| DAS+SNRD | 0.94 | 0.86 | 0.54 | 0.14 | −11.1 dB |
 | p-DAS (p=2) | 0.96 | 0.85 | 0.50 | 0.12 | −9.9 dB |
 | p-DAS (p=3) | 0.91 | 0.84 | 0.52 | 0.13 | −10.5 dB |
 | DMAS (no band-pass) | 0.62 | 0.62 | 0.47 | 0.11 | −8.1 dB |

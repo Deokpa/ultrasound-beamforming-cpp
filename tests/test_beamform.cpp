@@ -370,3 +370,50 @@ TEST(Noise, CoherenceWeightingLowersTheNoiseFloor) {
     EXPECT_NEAR(das20 - das10, 10.0, 2.5) << "DAS floor should follow the noise level";
     EXPECT_LT(cf20, das20 - 10.0) << "DAS " << das20 << " dB, CF " << cf20 << " dB";
 }
+
+// ---- SNR-dependent coherence factor (das_snrd) ----
+
+namespace {
+float combine_one(const std::string& m, const std::vector<float>& s) {
+    const std::vector<float> w(s.size(), 1.0f);
+    return make_combiner(m)->combine(PixelChannels{s, w, s.size()});
+}
+} // namespace
+
+TEST(Snrd, EqualsDasForFullyCoherentChannels) {
+    const std::vector<float> s(32, 0.7f);
+    EXPECT_FLOAT_EQ(combine_one("das_snrd", s), combine_one("das", s));
+}
+
+TEST(Snrd, LiesBetweenCfAndDas) {
+    // The weight is CF / (CF + eta (1 - CF)) with eta in [1/N, 1], so |CF·DAS| <= |SNRD| <= |DAS|.
+    std::mt19937 rng(5);
+    std::normal_distribution<float> nd(0.0f, 1.0f);
+    for (int trial = 0; trial < 200; ++trial) {
+        const float mean = 0.05f * static_cast<float>(trial % 40);
+        std::vector<float> s(48);
+        for (auto& v : s) v = mean + nd(rng);
+        const float das = combine_one("das", s), cf = combine_one("das_cf", s), snrd = combine_one("das_snrd", s);
+        EXPECT_LE(std::abs(cf), std::abs(snrd) + 1e-5f) << "trial " << trial;
+        EXPECT_LE(std::abs(snrd), std::abs(das) + 1e-5f) << "trial " << trial;
+    }
+}
+
+TEST(Snrd, BehavesLikeCfInNoiseAndLikeDasOnSignal) {
+    std::mt19937 rng(9);
+    std::normal_distribution<float> nd(0.0f, 1.0f);
+    // Pure noise: Ps/Pn ~ 1/N, eta ~ 0.96, so the weight stays within 10 % of CF.
+    double ratio_noise = 0.0;
+    for (int t = 0; t < 100; ++t) {
+        std::vector<float> s(64);
+        for (auto& v : s) v = nd(rng);
+        ratio_noise += combine_one("das_snrd", s) / combine_one("das_cf", s);
+    }
+    EXPECT_NEAR(ratio_noise / 100.0, 1.0, 0.1);
+    // Signal at channel SNR 10 dB (CF ~ 0.9): SNRD keeps > 95 % of DAS, CF loses ~10 %.
+    std::vector<float> s(64);
+    for (auto& v : s) v = 1.0f + 0.316f * nd(rng);
+    const float das = combine_one("das", s);
+    EXPECT_GT(combine_one("das_snrd", s) / das, 0.95f);
+    EXPECT_LT(combine_one("das_cf", s) / das, 0.95f);
+}

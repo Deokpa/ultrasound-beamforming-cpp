@@ -8,6 +8,7 @@
 #include <vector>
 
 #include <cmath>
+#include <numbers>
 #include <stdexcept>
 
 namespace usbf {
@@ -61,6 +62,41 @@ public:
     }
 private:
     double p_;
+};
+
+// DAS weighted by the SNR-dependent coherence factor (Prakash et al. eq. 17; Wang & Li 2014,
+// doi:10.1109/TUFFC.2014.3051). With N active channels v_i = w_i s_i,
+//   CF     = |sum v|^2 / (N sum v^2)                       (coherent / incoherent energy)
+//   Ps/Pn  = CF / (1 - CF)                                  (DC of the aperture spectrum vs the rest)
+//   eta    = (N-1)/(2N) [1 - tanh(alpha (Ps/Pn - beta))] + 1/N        in [1/N, 1]
+//   W      = CF / (CF + eta (1 - CF))
+// Low SNR: eta -> 1 and W -> CF (noise suppressed as by CF). High SNR: eta -> 1/N, so W is close
+// to 1 and the speckle is not darkened as with plain CF. alpha = pi, beta = 0.5 follow Zimbico et
+// al. 2018 (plane-wave ultrasound, doi:10.1186/s12938-018-0541-1).
+class DasSnrd final : public Combiner {
+public:
+    DasSnrd(double alpha, double beta) : alpha_(alpha), beta_(beta) {}
+    std::string name() const override { return "das_snrd"; }
+    float combine(const PixelChannels& px) const override {
+        double sum = 0.0, energy = 0.0;
+        for (std::size_t e = 0; e < px.s.size(); ++e) {
+            if (px.w[e] <= 0.0f) continue;
+            const double v = px.w[e] * px.s[e];
+            sum += v;
+            energy += v * v;
+        }
+        return static_cast<float>(sum * weight(sum, energy, static_cast<double>(px.n_active)));
+    }
+    double weight(double sum, double energy, double n) const {
+        if (energy <= 0.0 || n < 1.0) return 0.0;
+        const double cf = std::min(1.0, (sum * sum) / (n * energy));
+        if (cf >= 1.0) return 1.0;
+        const double snr = cf / (1.0 - cf);
+        const double eta = (n - 1.0) / (2.0 * n) * (1.0 - std::tanh(alpha_ * (snr - beta_))) + 1.0 / n;
+        return cf / (cf + eta * (1.0 - cf));
+    }
+private:
+    double alpha_, beta_;
 };
 
 // p-th root DAS (eq. 7): compress each channel by the p-th root, sum, then restore with the p-th power.
@@ -286,6 +322,7 @@ std::unique_ptr<Combiner> make_combiner(const std::string& name) {
     if (name == "das") return std::make_unique<Das>();
     if (name == "das_cf") return std::make_unique<DasCf>();
     if (name == "das_scf") return std::make_unique<DasScf>(1.0);
+    if (name == "das_snrd") return std::make_unique<DasSnrd>(std::numbers::pi, 0.5);
     if (name == "pdas") return std::make_unique<PDas>(2.0);
     if (name == "pdas3") return std::make_unique<PDas>(3.0);
     if (name == "dmas") return std::make_unique<Dmas>(false);
@@ -297,7 +334,7 @@ std::unique_ptr<Combiner> make_combiner(const std::string& name) {
 }
 
 std::vector<std::string> available_methods() {
-    return {"das", "das_cf", "das_scf", "pdas", "pdas3", "dmas", "fdmas", "mv", "eigmv", "slsc"};
+    return {"das", "das_cf", "das_scf", "das_snrd", "pdas", "pdas3", "dmas", "fdmas", "mv", "eigmv", "slsc"};
 }
 
 } // namespace usbf

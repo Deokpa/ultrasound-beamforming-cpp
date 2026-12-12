@@ -234,7 +234,7 @@ int cmd_noise(const Args& a) {
     const std::vector<double> snrs = parse_range(get(a, "snr", "inf,30,20,10,0,-10"));
     const int n_seeds = std::stoi(get(a, "seeds", "3"));
     std::vector<std::string> methods =
-        split(get(a, "methods", "das,das_cf,das_scf,pdas,pdas3,dmas,fdmas,mv,slsc"), ',');
+        split(get(a, "methods", "das,das_cf,das_scf,das_snrd,pdas,pdas3,dmas,fdmas,mv,slsc"), ',');
     if (methods.size() == 1 && methods[0] == "all") methods = available_methods();
 
     BeamformParams bp;
