@@ -63,7 +63,7 @@ Full numbers: [docs/benchmarks.md](docs/benchmarks.md).
 | v0 | Naive scalar delay engine + OpenMP | 1.0× (DAS 333–366 ms/frame on 4 cores, 1248–1414 ms on 1, depending on the day) |
 | v1 | Transmit-delay tables per column, receive delay once per element, aperture-only loop | **3.0×** on 4 threads (110 ms), **3.8×** on 1 thread (331 ms) |
 | v2 | Loop reordering over 64-depth tiles: each RF channel read as a forward stream | **5.7×** on 4 threads (65 ms), **5.1×** on 1 thread (277 ms); 1.9× over v1 |
-| v3 | AVX2 SIMD interpolation and combining | – |
+| v3 | AVX2 8-lane gather (chosen at run time), apodization lookup table, sqrt receive distance | **8.3×** on 4 threads (48 ms), **8.9×** on 1 thread (185 ms); 1.5× over v2 |
 | v4 | OpenMP scaling study (1–N threads) | – |
 | v5 | CUDA DAS (optional) | – |
 

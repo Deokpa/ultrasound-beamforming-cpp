@@ -110,11 +110,15 @@ void timed(benchmark::internal::Benchmark* b) {
 const int registered = [] {
     const int all = max_threads();
     for (const auto& m : available_methods())
-        benchmark::RegisterBenchmark(("beamform/" + m).c_str(), bm_beamform, m, all, Kernel::V2Tiled)
+        benchmark::RegisterBenchmark(("beamform/" + m).c_str(), bm_beamform, m, all, Kernel::V3Simd)
             ->Apply(timed);
-    benchmark::RegisterBenchmark("beamform_1thread/das", bm_beamform, std::string("das"), 1, Kernel::V2Tiled)
+    benchmark::RegisterBenchmark("beamform_1thread/das", bm_beamform, std::string("das"), 1, Kernel::V3Simd)
         ->Apply(timed);
     // Earlier optimisation steps, same run.
+    benchmark::RegisterBenchmark("kernel_v2/das", bm_beamform, std::string("das"), all, Kernel::V2Tiled)
+        ->Apply(timed);
+    benchmark::RegisterBenchmark("kernel_v2_1thread/das", bm_beamform, std::string("das"), 1, Kernel::V2Tiled)
+        ->Apply(timed);
     benchmark::RegisterBenchmark("kernel_v1/das", bm_beamform, std::string("das"), all, Kernel::V1Tables)
         ->Apply(timed);
     benchmark::RegisterBenchmark("kernel_v1_1thread/das", bm_beamform, std::string("das"), 1, Kernel::V1Tables)

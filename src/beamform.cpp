@@ -1,5 +1,7 @@
 #include "usbf/beamform.hpp"
 
+#include "gather.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <numbers>
@@ -39,6 +41,25 @@ float apod_weight(Apodization a, double u /* in [-1, 1] */) {
     }
     return 1.0f;
 }
+
+// Apodization ROM: the window sampled at 4097 points of |u| in [0, 1] with linear interpolation
+// (max error ~1e-7 for Hann), replacing a cos() per (pixel, element). Same idea as the
+// apodization table of a hardware beamformer.
+class ApodLut {
+public:
+    explicit ApodLut(Apodization a) : t_(kN + 1) {
+        for (std::size_t i = 0; i <= kN; ++i) t_[i] = apod_weight(a, static_cast<double>(i) / kN);
+    }
+    float operator()(double u) const {
+        const double f = std::abs(u) * kN;
+        const auto i = std::min(static_cast<std::size_t>(f), kN - 1);
+        const float r = static_cast<float>(f - static_cast<double>(i));
+        return t_[i] + r * (t_[i + 1] - t_[i]);
+    }
+private:
+    static constexpr std::size_t kN = 4096;
+    std::vector<float> t_;
+};
 
 // v1 delay engine: the time of flight separates into a transmit term that depends on (tx, x, z)
 // and a receive term that depends on (e, x, z):
@@ -128,7 +149,8 @@ Image beamform_v1(const Acquisition& acq, const Grid& grid, const Combiner& comb
 // channel is read as a short forward stream and the hardware prefetcher can follow it. The
 // per-pixel channel vectors of the tile (tile_z x n_elem floats) stay in L1/L2 until the combiner
 // runs. This is also the order an FPGA uses: one channel FIFO per element, read sequentially.
-Image beamform_v2(const Acquisition& acq, const Grid& grid, const Combiner& comb, const BeamformParams& p) {
+Image beamform_tiled(const Acquisition& acq, const Grid& grid, const Combiner& comb, const BeamformParams& p,
+                     detail::AccumulateFn accumulate, bool fast_rx /* v3: sqrt + apodization LUT */) {
     acq.validate();
     const double c = p.c > 0 ? p.c : acq.c;
     const std::size_t ne = acq.n_elem, ns = acq.n_samp, ntx = acq.n_tx, nz = grid.nz();
@@ -147,6 +169,7 @@ Image beamform_v2(const Acquisition& acq, const Grid& grid, const Combiner& comb
         cos_t[tx] = std::cos(acq.angles[tx]);
         off_t[tx] = half_l * std::abs(sin_t[tx]);
     }
+    const ApodLut lut(p.apod);
     const auto& ex = acq.elem_x;
     if (!std::is_sorted(ex.begin(), ex.end())) throw std::invalid_argument("beamform: elem_x must be ascending");
 
@@ -189,7 +212,7 @@ Image beamform_v2(const Acquisition& acq, const Grid& grid, const Combiner& comb
                 for (std::size_t e = lo; e < hi; ++e) {
                     const double u = (ex[e] - x) / half_a[k];
                     if (std::abs(u) > 1.0) continue;
-                    const float we = apod_weight(p.apod, u);
+                    const float we = fast_rx ? lut(u) : apod_weight(p.apod, u);
                     if (we <= 0.0f) continue;
                     w[k * ne + e] = we;
                     ++n_active[k];
@@ -199,21 +222,15 @@ Image beamform_v2(const Acquisition& acq, const Grid& grid, const Combiner& comb
             }
             for (std::size_t e = e_lo; e < e_hi; ++e) {
                 for (std::size_t k = 0; k < nr; ++k) {
-                    rx[k] = w[k * ne + e] > 0.0f ? std::hypot(x - ex[e], grid.z[zs + k]) * fs_c : -1.0;
+                    const double dx = x - ex[e], z = grid.z[zs + k];
+                    // std::hypot guards against overflow and is ~10x slower than sqrt; the
+                    // distances here are millimetres, so v3 uses the plain formula.
+                    const double d = fast_rx ? std::sqrt(dx * dx + z * z) : std::hypot(dx, z);
+                    rx[k] = w[k * ne + e] > 0.0f ? d * fs_c : -1.0;
                     acc[k] = 0.0f;
                 }
-                for (std::size_t tx = 0; tx < ntx; ++tx) {
-                    const float* ch = acq.channel(tx, e);
-                    const double* ti = tx_idx.data() + tx * cap;
-                    for (std::size_t k = 0; k < nr; ++k) {
-                        if (rx[k] < 0.0) continue;
-                        const double idx = ti[k] + rx[k];
-                        if (idx < 0.0 || idx >= idx_max) continue;
-                        const auto i0 = static_cast<std::size_t>(idx);
-                        const float frac = static_cast<float>(idx - static_cast<double>(i0));
-                        acc[k] += ch[i0] + frac * (ch[i0 + 1] - ch[i0]);
-                    }
-                }
+                for (std::size_t tx = 0; tx < ntx; ++tx)
+                    accumulate(acq.channel(tx, e), tx_idx.data() + tx * cap, rx.data(), nr, idx_max, acc.data());
                 for (std::size_t k = 0; k < nr; ++k)
                     if (rx[k] >= 0.0) s[k * ne + e] = acc[k];
             }
@@ -228,13 +245,47 @@ Image beamform_v2(const Acquisition& acq, const Grid& grid, const Combiner& comb
 
 } // namespace
 
+namespace detail {
+
+void accumulate_scalar(const float* ch, const double* ti, const double* rx, std::size_t n, double idx_max, float* acc) {
+    for (std::size_t k = 0; k < n; ++k) {
+        if (rx[k] < 0.0) continue;
+        const double idx = ti[k] + rx[k];
+        if (idx < 0.0 || idx >= idx_max) continue;
+        const auto i0 = static_cast<std::size_t>(idx);
+        const float frac = static_cast<float>(idx - static_cast<double>(i0));
+        acc[k] += ch[i0] + frac * (ch[i0 + 1] - ch[i0]);
+    }
+}
+
+bool avx2_available() {
+#if defined(USBF_HAS_AVX2) && (defined(__GNUC__) || defined(__clang__))
+    static const bool ok = __builtin_cpu_supports("avx2");
+    return ok;
+#else
+    return false;
+#endif
+}
+
+} // namespace detail
+
+bool simd_available() { return detail::avx2_available(); }
+
 Image beamform(const Acquisition& acq, const Grid& grid, const Combiner& comb, const BeamformParams& p) {
     // Axial-kernel combiners need the tiled engine (the per-pixel kernels see one depth at a time).
-    if (comb.axial_halfwidth() > 0) return beamform_v2(acq, grid, comb, p);
-    switch (p.kernel) {
+    Kernel k = p.kernel;
+    if (comb.axial_halfwidth() > 0 && (k == Kernel::V0Reference || k == Kernel::V1Tables)) k = Kernel::V3Simd;
+    if (k == Kernel::V3Simd && !detail::avx2_available()) k = Kernel::V2Tiled;
+    switch (k) {
     case Kernel::V0Reference: return beamform_reference(acq, grid, comb, p);
     case Kernel::V1Tables: return beamform_v1(acq, grid, comb, p);
-    case Kernel::V2Tiled: return beamform_v2(acq, grid, comb, p);
+    case Kernel::V2Tiled: return beamform_tiled(acq, grid, comb, p, detail::accumulate_scalar, false);
+    case Kernel::V3Simd:
+#ifdef USBF_HAS_AVX2
+        return beamform_tiled(acq, grid, comb, p, detail::accumulate_avx2, true);
+#else
+        return beamform_tiled(acq, grid, comb, p, detail::accumulate_scalar, true);
+#endif
     }
     throw std::invalid_argument("beamform: unknown kernel");
 }
