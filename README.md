@@ -103,6 +103,21 @@ Observations so far:
 * Unfiltered DMAS is kept on purpose: its baseband (DC) term smears every target axially, which is
   why the band-pass of F-DMAS around 2 f0 is required in pulse-echo ultrasound.
 
+### Noise robustness
+
+The same data with white noise added to every channel (20 → −30 dB channel SNR, 3 noise
+realisations). Channel SNR at which the cyst gCNR falls below 0.5:
+
+| DAS | DAS+CF | F-DMAS | p-DAS (p=3) | DMAS | MV | SLSC |
+|---|---|---|---|---|---|---|
+| −8.9 dB | −10.8 dB | −10.8 dB | −10.5 dB | −8.1 dB | −0.2 dB | **−17.0 dB** |
+
+SLSC tolerates about 8 dB more noise than DAS because noise is spatially incoherent. MV is the
+least robust: it estimates its covariance from a single pixel, so noise goes straight into the
+weights. Coherence weighting (CF, F-DMAS) gains only 1–2 dB in gCNR but keeps the noise floor
+around point targets 20–35 dB below DAS.
+Details, figure and full tables: [docs/noise.md](docs/noise.md).
+
 Metrics: lateral/axial FWHM of point targets, SBR (mean in a 0.5 mm disc / std in a 1.5–2.5 mm
 annulus, Prakash et al. eq. 20), CNR on the log-compressed image and gCNR on the envelope for
 3 mm anechoic cysts, single-thread-pool wall time of the beamforming step.
@@ -141,6 +156,10 @@ scripts/run_all.sh fieldii
 See [docs/bmode.md](docs/bmode.md) for the display chain (TGC, log compression, scan conversion)
 and [docs/doppler.md](docs/doppler.md) for colour flow (Loupas estimator: 6.5 % RMS velocity
 error in the vessel vs 9.3 % for Kasai with nominal f0 and 80 % without the clutter filter).
+
+Noise-robustness sweep (one CSV row per method, SNR and noise realisation):
+`./build/usbf noise --in data/fieldii_cyst.h5 --out noise.csv --snr inf,20,10,0,-10,-20,-30 --seeds 3`,
+then `python3 scripts/plot_noise.py` ([docs/noise.md](docs/noise.md)).
 
 Options of `usbf run`: `--methods das,das_cf,...|all`, `--fnum 1.5`, `--c 1540` (beamforming
 speed of sound), `--dx`, `--dz`, `--zmin`, `--zmax`, `--dr 60`.
@@ -205,6 +224,10 @@ code (`src/combiners.cpp`) refer to Table 1 / Section 2.3 of [1].
 12. M. A. Lediju, G. E. Trahey, B. C. Byram, J. J. Dahl, "Short-lag spatial coherence of
    backscattered echoes: imaging characteristics," *IEEE Trans. Ultrason. Ferroelectr. Freq.
    Control* 58(7), 1377–1388 (2011). [doi:10.1109/TUFFC.2011.1957](https://doi.org/10.1109/TUFFC.2011.1957) — SLSC.
+13. O. M. H. Rindal, A. Austeng, A. Fatemi, A. Rodriguez-Molares, "The effect of dynamic range
+   alterations in the estimation of contrast," *IEEE Trans. Ultrason. Ferroelectr. Freq. Control*
+   66(7), 1198–1208 (2019). [doi:10.1109/TUFFC.2019.2911267](https://doi.org/10.1109/TUFFC.2019.2911267)
+   — why gCNR is used to compare nonlinear beamformers.
 
 The papers are cited, not redistributed: no PDF, figure or text from them is included in this
 repository. All figures here are produced by this code.

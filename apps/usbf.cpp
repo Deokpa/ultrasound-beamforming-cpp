@@ -2,6 +2,8 @@
 //
 //   usbf simulate --phantom points|cyst --out data.h5 [--mode pw|pa] [--angles -10:2:10] [--snr 20]
 //   usbf run --in data.h5 --out results/<name> [--methods das,das_cf,...] [--fnum 1.5] [--dr 60]
+//   usbf noise --in data.h5 --out noise.csv [--snr inf,30,20,10,0,-10] [--seeds 3] [--methods ...]
+//                                                      AWGN robustness sweep, one CSV row per run
 //   usbf fixedpoint --in data.h5 [--out table.md]      bit-width sweep of the fixed-point DAS
 //   usbf export-vectors --out dir                      FPGA test vectors for a small synthetic case
 //   usbf bmode --in data.h5 --out img.pgm [--method das] [--tgc-alpha 0.5] [--tgc 10:0,30:6]
@@ -219,6 +221,99 @@ double mean_fwhm_mm(const Image& env, const Grid& grid, const Acquisition& acq) 
         if (r.valid) { sum += r.fwhm_lateral; ++n; }
     }
     return n ? sum / n * 1e3 : NAN;
+}
+
+// Noise-robustness sweep: the same acquisition with AWGN at several channel SNRs (and several noise
+// realisations), every method on the same grid. One CSV row per (method, SNR, seed).
+// SNR is relative to the mean power of all channel samples (see add_awgn), so it is a property of the
+// raw data, not of the image: beamforming gain differs between methods and that is what is measured.
+int cmd_noise(const Args& a) {
+    const Acquisition clean = io::read_acquisition(get(a, "in", "data.h5"));
+    const std::filesystem::path out = get(a, "out", "results/noise.csv");
+    if (out.has_parent_path()) std::filesystem::create_directories(out.parent_path());
+    const std::vector<double> snrs = parse_range(get(a, "snr", "inf,30,20,10,0,-10"));
+    const int n_seeds = std::stoi(get(a, "seeds", "3"));
+    std::vector<std::string> methods =
+        split(get(a, "methods", "das,das_cf,das_scf,pdas,pdas3,dmas,fdmas,mv,slsc"), ',');
+    if (methods.size() == 1 && methods[0] == "all") methods = available_methods();
+
+    BeamformParams bp;
+    bp.f_number = std::stod(get(a, "fnum", "1.5"));
+    const double dr = std::stod(get(a, "dr", "60"));
+    const double lambda = clean.wavelength();
+    double z_max = 0.0;
+    for (double z : clean.point_z) z_max = std::max(z_max, z + 5e-3);
+    for (std::size_t i = 0; i < clean.cyst_z.size(); ++i)
+        z_max = std::max(z_max, clean.cyst_z[i] + 2.5 * clean.cyst_r[i]);
+    if (z_max == 0.0) z_max = 40e-3;
+    const double half = 0.5 * clean.aperture_length();
+    const Grid grid = Grid::uniform(-half, half, lambda / 3, 5e-3, z_max, lambda / 16);
+
+    // Background mask for the noise floor: pixels more than 3 mm from every point target.
+    std::vector<std::size_t> bg;
+    if (!clean.point_x.empty()) {
+        for (std::size_t ix = 0; ix < grid.nx(); ++ix)
+            for (std::size_t iz = 0; iz < grid.nz(); ++iz) {
+                bool far = true;
+                for (std::size_t i = 0; i < clean.point_x.size() && far; ++i)
+                    far = std::hypot(grid.x[ix] - clean.point_x[i], grid.z[iz] - clean.point_z[i]) > 3e-3;
+                if (far) bg.push_back(ix * grid.nz() + iz);
+            }
+    }
+
+    std::ofstream csv(out);
+    csv << "method,snr_db,seed,points_found,fwhm_lat_mm,fwhm_ax_mm,sbr,floor_db,cnr,gcnr,contrast_db\n";
+    std::cout << "grid " << grid.nx() << " x " << grid.nz() << ", " << methods.size() << " methods, "
+              << snrs.size() << " SNRs x " << n_seeds << " seeds\n";
+    for (double snr : snrs) {
+        const int seeds = std::isfinite(snr) ? n_seeds : 1;
+        for (int seed = 0; seed < seeds; ++seed) {
+            Acquisition acq = clean;
+            if (std::isfinite(snr)) add_awgn(acq, snr, 1000 + static_cast<std::uint64_t>(seed));
+            for (const auto& m : methods) {
+                const auto comb = make_combiner(m);
+                Image env = detect(beamform(acq, grid, *comb, bp), *comb);
+                const float mx = *std::max_element(env.data.begin(), env.data.end());
+                for (auto& v : env.data) v /= (mx > 0 ? mx : 1.0f);
+                const Image db = log_compress(env, dr);
+
+                double lat = 0, ax = 0, sb = 0;
+                int found = 0;
+                for (std::size_t i = 0; i < acq.point_x.size(); ++i) {
+                    const auto r = measure_psf(env, grid, acq.point_x[i], acq.point_z[i], 1e-3);
+                    // A point counts as found only if its peak stands 6 dB above the local background.
+                    const auto bgv = sample_annulus(env, grid, r.peak_x, r.peak_z, 1.5e-3, 2.5e-3);
+                    const auto sig = sample_disc(env, grid, r.peak_x, r.peak_z, 0.5e-3);
+                    if (!r.valid || mean(bgv) * 2.0 > *std::max_element(sig.begin(), sig.end())) continue;
+                    lat += r.fwhm_lateral; ax += r.fwhm_axial; sb += sbr(sig, bgv); ++found;
+                }
+                double floor_db = NAN;
+                if (!bg.empty()) {
+                    double s = 0;
+                    for (auto k : bg) s += env.data[k];
+                    floor_db = 20.0 * std::log10(std::max(s / static_cast<double>(bg.size()), 1e-12));
+                }
+                double c_sum = 0, g_sum = 0, k_sum = 0;
+                for (std::size_t i = 0; i < acq.cyst_x.size(); ++i) {
+                    const double cx = acq.cyst_x[i], cz = acq.cyst_z[i], rr = acq.cyst_r[i];
+                    const auto in_db = sample_disc(db, grid, cx, cz, 0.8 * rr);
+                    const auto out_db = sample_annulus(db, grid, cx, cz, 1.2 * rr, 1.8 * rr);
+                    c_sum += cnr(in_db, out_db);
+                    k_sum += mean(in_db) - mean(out_db);
+                    g_sum += gcnr(sample_disc(env, grid, cx, cz, 0.8 * rr),
+                                  sample_annulus(env, grid, cx, cz, 1.2 * rr, 1.8 * rr));
+                }
+                const double nc = static_cast<double>(acq.cyst_x.size());
+                csv << m << ',' << (std::isfinite(snr) ? json_num(snr) : "inf") << ',' << seed << ',' << found
+                    << ',' << (found ? json_num(lat / found * 1e3) : "") << ','
+                    << (found ? json_num(ax / found * 1e3) : "") << ',' << (found ? json_num(sb / found) : "") << ','
+                    << (bg.empty() ? "" : json_num(floor_db)) << ',' << (nc > 0 ? json_num(c_sum / nc) : "") << ','
+                    << (nc > 0 ? json_num(g_sum / nc) : "") << ',' << (nc > 0 ? json_num(k_sum / nc) : "") << '\n';
+            }
+            std::cout << "  SNR " << snr << " dB, seed " << seed << " done\n" << std::flush;
+        }
+    }
+    return 0;
 }
 
 int cmd_fixedpoint(const Args& a) {
@@ -455,7 +550,7 @@ int cmd_doppler(const Args& a) {
 
 int main(int argc, char** argv) {
     if (argc < 2) {
-        std::cerr << "usage: usbf simulate|run|bmode|doppler|fixedpoint|export-vectors [--options]\n";
+        std::cerr << "usage: usbf simulate|run|bmode|doppler|noise|fixedpoint|export-vectors [--options]\n";
         return 2;
     }
     try {
@@ -466,6 +561,7 @@ int main(int argc, char** argv) {
         if (cmd == "bmode") return cmd_bmode(a);
         if (cmd == "doppler") return cmd_doppler(a);
         if (cmd == "fixedpoint") return cmd_fixedpoint(a);
+        if (cmd == "noise") return cmd_noise(a);
         if (cmd == "export-vectors") return cmd_export_vectors(a);
         std::cerr << "unknown command: " << cmd << "\n";
         return 2;
