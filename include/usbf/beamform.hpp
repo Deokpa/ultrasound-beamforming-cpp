@@ -88,7 +88,8 @@ Image beamform(const Acquisition& acq, const Grid& grid, const Combiner& comb, c
 Image beamform_reference(const Acquisition& acq, const Grid& grid, const Combiner& comb,
                          const BeamformParams& p = {});
 
-// Factory: "das", "das_cf", "pdas", "pdas3", "dmas", "fdmas", "das_scf".
+// Factory: "das", "das_cf", "das_scf", "das_snrd", "pdas", "pdas3", "dmas", "fdmas", "mv", "eigmv",
+// "slsc" (see available_methods()).
 std::unique_ptr<Combiner> make_combiner(const std::string& name);
 std::vector<std::string> available_methods();
 

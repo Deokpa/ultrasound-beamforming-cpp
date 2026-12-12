@@ -14,7 +14,7 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
-LABELS = {"das": "DAS", "das_cf": "DAS+CF", "das_scf": "DAS+SCF", "pdas": "p-DAS (p=2)",
+LABELS = {"das": "DAS", "das_cf": "DAS+CF", "das_scf": "DAS+SCF", "das_snrd": "DAS+SNRD", "pdas": "p-DAS (p=2)",
           "pdas3": "p-DAS (p=3)", "dmas": "DMAS (no band-pass)", "fdmas": "F-DMAS", "mv": "MV",
           "eigmv": "EIGMV", "slsc": "SLSC"}
 
