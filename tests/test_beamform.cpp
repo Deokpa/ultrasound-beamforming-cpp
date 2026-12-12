@@ -1,5 +1,6 @@
 // End-to-end checks: simulate a point target, beamform with every method, verify the PSF.
 #include "usbf/beamform.hpp"
+#include "../src/gather.hpp"
 #include "usbf/metrics.hpp"
 #include "usbf/signal.hpp"
 #include "usbf/simulate.hpp"
@@ -129,7 +130,8 @@ TEST_P(MatchesReference, OptimisedKernelsEqualV0) {
     // Every optimised kernel, and v2 with tiles that do and do not divide the depth count.
     struct K { Kernel k; std::size_t tile; };
     for (const K kk : {K{Kernel::V1Tables, 0}, K{Kernel::V2Tiled, 1}, K{Kernel::V2Tiled, 7},
-                       K{Kernel::V2Tiled, 64}, K{Kernel::V2Tiled, 100000}}) {
+                       K{Kernel::V2Tiled, 64}, K{Kernel::V2Tiled, 100000}, K{Kernel::V3Simd, 7},
+                       K{Kernel::V3Simd, 64}}) {
         bp.kernel = kk.k;
         bp.tile_z = kk.tile;
         const Image a = beamform(acq, g, *comb, bp);
@@ -270,5 +272,53 @@ TEST(Slsc, ResultDoesNotDependOnTheDepthTiling) {
         float diff = 0.0f;
         for (std::size_t i = 0; i < a.data.size(); ++i) diff = std::max(diff, std::abs(a.data[i] - ref.data[i]));
         EXPECT_LT(diff, 1e-4f) << "tile " << t;
+    }
+}
+
+TEST(Simd, AvxGatherIsBitIdenticalToScalar) {
+#ifdef USBF_HAS_AVX2
+    if (!simd_available()) GTEST_SKIP() << "no AVX2 on this machine";
+    std::mt19937_64 rng(11);
+    std::uniform_real_distribution<double> ud(-20.0, 1100.0);
+    std::normal_distribution<float> nd;
+    std::vector<float> ch(1000);
+    for (auto& v : ch) v = nd(rng);
+    for (std::size_t n : {0u, 1u, 7u, 8u, 9u, 64u, 133u}) {
+        std::vector<double> ti(n), rx(n);
+        for (std::size_t k = 0; k < n; ++k) {
+            ti[k] = ud(rng);
+            rx[k] = (k % 5 == 3) ? -1.0 : 0.5 * std::abs(ud(rng)) * 0.01; // some lanes outside the aperture
+        }
+        std::vector<float> a(n, 0.25f), b(n, 0.25f);
+        detail::accumulate_scalar(ch.data(), ti.data(), rx.data(), n, 999.0, a.data());
+        detail::accumulate_avx2(ch.data(), ti.data(), rx.data(), n, 999.0, b.data());
+        for (std::size_t k = 0; k < n; ++k) EXPECT_EQ(a[k], b[k]) << "n " << n << " k " << k;
+    }
+#else
+    GTEST_SKIP() << "built without the AVX2 kernel";
+#endif
+}
+
+TEST(Simd, V3MatchesV2) {
+    // v3 = v2 + AVX2 gather (bit-identical) + sqrt instead of hypot + apodization LUT (~1e-7).
+    SimParams sp = small_probe(Mode::PlaneWave);
+    sp.angles_deg = {-8.0, 0.0, 6.0};
+    sp.snr_db = 20.0;
+    const Acquisition acq = simulate(cyst_phantom(-6e-3, 6e-3, 4e-3, 24e-3, 5.0, {0.0}, {14e-3}, {2e-3}, 9), sp);
+    const double lam = acq.wavelength();
+    // Grid wider and deeper than the data so that out-of-record and out-of-aperture lanes occur.
+    const Grid g = Grid::uniform(-12e-3, 12e-3, lam / 2, 1e-3, 30e-3, lam / 8);
+    for (const char* m : {"das", "dmas", "slsc"}) {
+        const auto cm = make_combiner(m);
+        BeamformParams a, b;
+        a.kernel = Kernel::V2Tiled;
+        b.kernel = Kernel::V3Simd;
+        const Image x = beamform(acq, g, *cm, a), y = beamform(acq, g, *cm, b);
+        float mx = 0.0f, diff = 0.0f;
+        for (std::size_t i = 0; i < x.data.size(); ++i) {
+            mx = std::max(mx, std::abs(x.data[i]));
+            diff = std::max(diff, std::abs(x.data[i] - y.data[i]));
+        }
+        EXPECT_LT(diff / mx, 1e-5) << m;
     }
 }

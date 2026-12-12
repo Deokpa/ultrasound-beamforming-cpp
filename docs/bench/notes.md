@@ -26,6 +26,20 @@
 * Tile size (4 threads, best of 5): 1 -> 141 ms, 4 -> 81, 16 -> 65, 32 -> 68, 64 -> 65,
   128 -> 66, 256 -> 61, 1024 -> 67 ms. Anything from 16 depths up is on the plateau; tile 1 is the
   v1 access pattern plus per-item overhead. Default 64.
+* **v3** (SIMD + cheaper per-pixel work): timing the kernel with 1 and 11 transmits (1 thread)
+  splits the cost into a per-transmit part (the RF gather) and a fixed per-pixel part.
+  v2: 17.4 ms per transmit + 92 ms fixed. The fixed part was mostly one `cos()` per
+  (pixel, element) for the Hann window and `std::hypot` for the receive distance. v3:
+  - AVX2 inner loop (`src/gather_avx2.cpp`, built only for that file and chosen at run time):
+    8 depths per iteration, sample index in double, two 8-lane `vgatherdps` for ch[i0] and
+    ch[i0 + 1], float interpolation, masked invalid lanes. Same float operations in the same
+    order as the scalar loop: bit-identical (`Simd.AvxGatherIsBitIdenticalToScalar`).
+  - Apodization ROM: 4097-point table with linear interpolation (error ~1e-7) instead of cos().
+  - `sqrt(dx² + dz²)` instead of `std::hypot` (no overflow risk at millimetre scale).
+  Result: 13.1 ms per transmit + 39 ms fixed. Same run: **8.3x vs v0 and 1.46x vs v2 on 4
+  threads (399 -> 70.2 -> 48.1 ms), 8.9x vs v0 and 1.55x vs v2 on 1 thread (1654 -> 287 -> 185 ms)**.
+  The gather speed-up alone is only 1.3x: AVX2 gathers load one element per lane, so the
+  bandwidth of scattered loads, not arithmetic, still sets the pace.
 * Adaptive combiners on the standard frame: MV 251 ms (3.9x DAS), EIGMV 2.1 s (33x DAS); for
   these the per-pixel linear algebra, not the delay engine, is the cost.
 * With the delay engine 3x cheaper (v1) the combiners become visible: pDAS with p = 3 (`cbrt` per
