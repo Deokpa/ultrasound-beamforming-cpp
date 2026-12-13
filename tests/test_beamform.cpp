@@ -105,6 +105,37 @@ TEST(Beamform, WrongSpeedOfSoundDegradesResolution) {
     EXPECT_GT(fwhm(1400.0), 1.2 * fwhm(1540.0));
 }
 
+TEST(Beamform, SpeedOfSoundSweepIsSharpestAtTheTrueSpeed) {
+    // Ablation in the spirit of Perrot et al. 2021, Section 2E: the simulated medium has c = 1540 m/s,
+    // so both a lower and a higher beamforming speed must widen the PSF. The target appears at
+    // z c / c0, so the search window follows it.
+    const double z0 = 20e-3;
+    const Acquisition acq = simulate(point_phantom({0.0}, {z0}), small_probe(Mode::PlaneWave));
+    const Grid g = Grid::uniform(-3e-3, 3e-3, acq.wavelength() / 8, z0 - 3e-3, z0 + 3e-3, acq.wavelength() / 8);
+    auto fwhm = [&](double c) {
+        BeamformParams bp;
+        bp.c = c;
+        bp.f_number = 1.0;
+        bp.apod = Apodization::Boxcar;
+        return measure_psf(envelope(beamform(acq, g, *make_combiner("das"), bp)), g, 0.0, z0 * c / acq.c, 1e-3)
+            .fwhm_lateral;
+    };
+    const double at_true = fwhm(acq.c);
+    EXPECT_GT(fwhm(acq.c - 60.0), at_true);
+    EXPECT_GT(fwhm(acq.c + 60.0), at_true);
+}
+
+TEST(Beamform, DirectivityFNumberMatchesPerrot) {
+    // Perrot et al. 2021, Section 2D: W/lambda = 1 gives f# ~ 1.2; their PICMUS probe (W/lambda ~ 1.17)
+    // gives ~ 1.4. Narrower elements see wider angles and allow a smaller f-number.
+    EXPECT_NEAR(directivity_f_number(1.0, 1.0), 1.19, 0.01);
+    EXPECT_NEAR(directivity_f_number(1.17, 1.0), 1.37, 0.01);
+    EXPECT_LT(directivity_f_number(0.5, 1.0), directivity_f_number(1.0, 1.0));
+    // A stricter threshold (-1 dB) narrows the accepted cone: larger f-number.
+    EXPECT_GT(directivity_f_number(1.0, 1.0, 0.89), directivity_f_number(1.0, 1.0));
+    EXPECT_THROW(directivity_f_number(0.0, 1.0), std::invalid_argument);
+}
+
 // The optimised delay engine must reproduce the v0 reference for every method, mode and aperture.
 struct RefCase {
     std::string method;
