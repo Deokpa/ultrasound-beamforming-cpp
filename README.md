@@ -55,9 +55,12 @@ Every combiner was re-implemented independently in NumPy from its paper's equati
 FWHM agrees with the C++ images to within 0.003 mm for all 10 methods. DAS matches first-principles
 predictions: axial FWHM 0.223 mm vs a raw pulse width of 0.226 mm, and lateral 0.86 mm vs
 0.93 mm from the effective aperture. The relative effects agree with Matrone 2015 (F-DMAS),
-Lediju 2011 (SLSC) and the SBR and noise rankings of Prakash 2024. The one open disagreement is
-resolution: Prakash ranks MV low with Sparrow's two-point criterion, while single-point FWHM
-ranks it best. Details and open items: [docs/validation.md](docs/validation.md).
+Lediju 2011 (SLSC) and the SBR and noise rankings of Prakash 2024.
+
+Prakash's two-point (Sparrow) test, repeated here, shows that single-point FWHM overstates MV's
+resolution by a factor of 2.2: two targets are separated at 0.33 mm, against 0.15 mm FWHM. MV is
+still the best method here (DAS 0.75 mm), while Prakash ranks DAS above MV. That disagreement
+stays open. Details: [docs/validation.md](docs/validation.md#31-two-point-resolution-sparrow-study).
 
 ## Optimization roadmap
 

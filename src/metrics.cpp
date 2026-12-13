@@ -1,6 +1,7 @@
 #include "usbf/metrics.hpp"
 
 #include <algorithm>
+#include <limits>
 #include <cmath>
 #include <numeric>
 
@@ -26,6 +27,32 @@ double profile_width(const std::vector<double>& v, std::size_t peak, double spac
     const double left = static_cast<double>(l) - (v[l] - thr) / (v[l] - v[l - 1]);
     const double right = static_cast<double>(r) + (v[r] - thr) / (v[r] - v[r + 1]);
     return (right - left) * spacing;
+}
+
+double pair_dip(const std::vector<double>& v, const std::vector<double>& x, double s) {
+    double left = 0.0, right = 0.0, valley = std::numeric_limits<double>::infinity();
+    for (std::size_t i = 0; i < v.size() && i < x.size(); ++i) {
+        const double ax = std::abs(x[i]);
+        if (ax <= 0.25 * s) valley = std::min(valley, v[i]);
+        else if (ax <= s) (x[i] < 0.0 ? left : right) = std::max(x[i] < 0.0 ? left : right, v[i]);
+    }
+    const double peak = std::min(left, right);
+    if (!(peak > 0.0) || !std::isfinite(valley)) return 0.0;
+    return std::max(0.0, 1.0 - valley / peak);
+}
+
+double lobe_dip(const std::vector<double>& v, std::size_t peak) {
+    if (peak >= v.size() || !(v[peak] > 0.0)) return 0.0;
+    std::size_t lo = peak, hi = peak;
+    while (lo > 0 && v[lo - 1] >= 0.5 * v[peak]) --lo;
+    while (hi + 1 < v.size() && v[hi + 1] >= 0.5 * v[peak]) ++hi;
+    std::vector<double> lmax(v.begin() + static_cast<std::ptrdiff_t>(lo), v.begin() + static_cast<std::ptrdiff_t>(hi) + 1);
+    std::vector<double> rmax = lmax;
+    for (std::size_t i = 1; i < lmax.size(); ++i) lmax[i] = std::max(lmax[i], lmax[i - 1]);
+    for (std::size_t i = rmax.size() - 1; i-- > 0;) rmax[i] = std::max(rmax[i], rmax[i + 1]);
+    double dip = 0.0;
+    for (std::size_t i = 0; i < lmax.size(); ++i) dip = std::max(dip, 1.0 - v[lo + i] / std::min(lmax[i], rmax[i]));
+    return dip;
 }
 
 Resolution measure_psf(const Image& env, const Grid& grid, double x0, double z0, double search) {
