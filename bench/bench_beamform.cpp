@@ -57,11 +57,14 @@ void set_threads(int n) {
 #endif
 }
 
-void bm_beamform(benchmark::State& st, const std::string& method, int threads, Kernel kernel) {
+void bm_beamform_sched(benchmark::State& st, const std::string& method, int threads, Kernel kernel,
+                       Schedule schedule, int chunk) {
     const auto& w = workload();
     const auto comb = make_combiner(method);
     BeamformParams bp;
     bp.kernel = kernel;
+    bp.schedule = schedule;
+    bp.chunk = chunk;
     set_threads(threads);
     for (auto _ : st) {
         Image img = beamform(w.acq, w.grid, *comb, bp);
@@ -72,6 +75,10 @@ void bm_beamform(benchmark::State& st, const std::string& method, int threads, K
     st.counters["Mpix/s"] = benchmark::Counter(px * 1e-6, benchmark::Counter::kIsIterationInvariantRate);
     st.counters["threads"] = threads;
     st.counters["samples/px"] = static_cast<double>(w.acq.n_tx * w.acq.n_elem);
+}
+
+void bm_beamform(benchmark::State& st, const std::string& method, int threads, Kernel kernel) {
+    bm_beamform_sched(st, method, threads, kernel, Schedule::Dynamic, 4);
 }
 
 // The v0 kernel on the same machine and run, so that every report carries its own baseline.
@@ -127,6 +134,25 @@ const int registered = [] {
         ->Apply(timed);
     benchmark::RegisterBenchmark("reference_v0_1thread/das", bm_reference, 1)
         ->Apply(timed);
+    // v4: strong scaling 1..N threads (scripts/scaling_report.py turns these into
+    // docs/bench/scaling.md). DAS v3 is bandwidth-heavy, v0 and MV are compute-heavy.
+    for (int t = 1; t <= all; ++t) {
+        const std::string sfx = "/threads:" + std::to_string(t);
+        benchmark::RegisterBenchmark(("scaling/das_v3" + sfx).c_str(), bm_beamform, std::string("das"), t,
+                                     Kernel::V3Simd)->Apply(timed);
+        benchmark::RegisterBenchmark(("scaling/das_v0" + sfx).c_str(), bm_reference, t)->Apply(timed);
+        for (const char* m : {"mv", "slsc"})
+            benchmark::RegisterBenchmark(("scaling/" + std::string(m) + sfx).c_str(), bm_beamform, std::string(m),
+                                         t, Kernel::V3Simd)->Apply(timed);
+    }
+    // v4: loop schedule at full thread count.
+    struct Sched { const char* name; Schedule s; int chunk; };
+    for (const Sched& sc : {Sched{"static", Schedule::Static, 0}, Sched{"static_1", Schedule::Static, 1},
+                            Sched{"dynamic_1", Schedule::Dynamic, 1}, Sched{"dynamic_4", Schedule::Dynamic, 4},
+                            Sched{"dynamic_64", Schedule::Dynamic, 64}, Sched{"guided", Schedule::Guided, 0}})
+        for (const char* m : {"das", "mv"})
+            benchmark::RegisterBenchmark(("schedule/" + std::string(sc.name) + "/" + m).c_str(), bm_beamform_sched,
+                                         std::string(m), all, Kernel::V3Simd, sc.s, sc.chunk)->Apply(timed);
     benchmark::RegisterBenchmark("envelope", bm_envelope)->Unit(benchmark::kMillisecond)->UseRealTime();
     return 0;
 }();
