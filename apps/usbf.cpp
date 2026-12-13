@@ -4,6 +4,8 @@
 //   usbf run --in data.h5 --out results/<name> [--methods das,das_cf,...] [--fnum 1.5] [--dr 60]
 //   usbf noise --in data.h5 --out noise.csv [--snr inf,30,20,10,0,-10] [--seeds 3] [--methods ...]
 //                                                      AWGN robustness sweep, one CSV row per run
+//   usbf sparrow --out sparrow.csv [--z 27.5e-3] [--methods all] [--tol 1e-6]
+//                                                      two-point (Sparrow) resolution of every method
 //   usbf fixedpoint --in data.h5 [--out table.md]      bit-width sweep of the fixed-point DAS
 //   usbf export-vectors --out dir                      FPGA test vectors for a small synthetic case
 //   usbf bmode --in data.h5 --out img.pgm [--method das] [--tgc-alpha 0.5] [--tgc 10:0,30:6]
@@ -29,6 +31,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <limits>
 #include <map>
 #include <numbers>
 #include <sstream>
@@ -316,6 +319,89 @@ int cmd_noise(const Args& a) {
     return 0;
 }
 
+// Two-point (Sparrow) resolution, Prakash et al. 2024 Section 2.6: two equal point targets at depth
+// z, separated laterally by s. For each method the smallest s at which a dip appears between them
+// (Sparrow, dip > 0.1 %) is found by a coarse scan and bisection to `tol`; the separation giving a
+// dip of `rayleigh` (default 19 %, the dip of two incoherent sinc^2 PSFs at Rayleigh's separation)
+// is reported too, with the single-point FWHM of the same method. Sparrow is left empty when one
+// target alone already has a dip inside its -6 dB lobe (lobe_dip >= 0.1 %). Noise-free, built-in
+// simulator. Results and discussion: docs/validation.md.
+int cmd_sparrow(const Args& a) {
+    const double z0 = std::stod(get(a, "z", "27.5e-3"));
+    const double tol = std::stod(get(a, "tol", "1e-6"));
+    const double s_max = std::stod(get(a, "smax", "3e-3"));
+    const double coarse = std::stod(get(a, "step", "50e-6"));
+    const double ray = std::stod(get(a, "rayleigh", "0.19"));
+    std::vector<std::string> methods = split(get(a, "methods", "all"), ',');
+    if (methods.size() == 1 && methods[0] == "all") methods = available_methods();
+
+    SimParams sp;
+    sp.angles_deg = parse_range(get(a, "angles", "-10:2:10"));
+    sp.max_depth = z0 + 5e-3;
+    const double lambda = sp.c / sp.f0;
+    BeamformParams bp;
+    bp.f_number = std::stod(get(a, "fnum", "1.5"));
+
+    // Lateral profile through the targets: envelope maximum over +-lambda in depth per column. The
+    // image is beamformed over +-2 mm so that axial filters (F-DMAS) and kernels (SLSC) see their
+    // full context.
+    auto profile = [&](const std::vector<double>& xs, const Combiner& comb, std::vector<double>& xg) {
+        const double half = 0.5 * (xs.size() > 1 ? xs[1] - xs[0] : 0.0) + 1.5e-3;
+        const Grid g = Grid::uniform(-half, half, lambda / 40, z0 - 2e-3, z0 + 2e-3, lambda / 16);
+        const Acquisition acq = simulate(point_phantom(xs, std::vector<double>(xs.size(), z0)), sp);
+        const Image env = detect(beamform(acq, g, comb, bp), comb);
+        std::vector<double> p(g.nx());
+        for (std::size_t ix = 0; ix < g.nx(); ++ix)
+            for (std::size_t iz = 0; iz < g.nz(); ++iz)
+                if (std::abs(g.z[iz] - z0) <= lambda) p[ix] = std::max(p[ix], static_cast<double>(env.at(ix, iz)));
+        xg = g.x;
+        return p;
+    };
+    auto dip = [&](double s, const Combiner& comb) {
+        std::vector<double> xg;
+        const auto p = profile({-s / 2, s / 2}, comb, xg);
+        return pair_dip(p, xg, s);
+    };
+    // Smallest separation with dip > level: scan up, then bisect.
+    auto threshold = [&](const Combiner& comb, double level) -> double {
+        double lo = 0.0, hi = NAN;
+        for (double s = coarse; s <= s_max + 1e-12; s += coarse) {
+            if (dip(s, comb) > level) { hi = s; break; }
+            lo = s;
+        }
+        if (!std::isfinite(hi)) return std::numeric_limits<double>::quiet_NaN();
+        while (hi - lo > tol) {
+            const double mid = 0.5 * (lo + hi);
+            (dip(mid, comb) > level ? hi : lo) = mid;
+        }
+        return hi;
+    };
+
+    std::ofstream csv(get(a, "out", "sparrow.csv"));
+    csv << "method,fwhm_lat_mm,sparrow_mm,dip19_mm,sparrow_over_fwhm,single_target_lobe_dip\n";
+    std::cout << "depth " << z0 * 1e3 << " mm, " << sp.angles_deg.size() << " plane waves, f-number " << bp.f_number
+              << ", bisection to " << tol * 1e6 << " um\n";
+    for (const auto& m : methods) {
+        const auto comb = make_combiner(m);
+        std::vector<double> xg;
+        const auto p1 = profile({0.0}, *comb, xg);
+        const auto pk = static_cast<std::size_t>(std::max_element(p1.begin(), p1.end()) - p1.begin());
+        const double fw = profile_width(p1, pk, xg[1] - xg[0], 0.5);
+        // Sparrow's criterion (dip -> 0) assumes a single-peaked main lobe. Measure the deepest
+        // dip of one target alone inside its -6 dB lobe: if it is not ~0, the two-point test
+        // cannot tell two targets from the method's own ripple and only the 19 % criterion is kept.
+        const double self_dip = lobe_dip(p1, pk);
+        const double nan = std::numeric_limits<double>::quiet_NaN();
+        const double sparrow = self_dip < 1e-3 ? threshold(*comb, 1e-3) : nan;
+        const double rayleigh = threshold(*comb, ray);
+        csv << m << ',' << json_num(fw * 1e3) << ',' << json_num(sparrow * 1e3) << ',' << json_num(rayleigh * 1e3)
+            << ',' << json_num(sparrow / fw) << ',' << json_num(self_dip) << '\n';
+        std::cout << "  " << m << ": FWHM " << fw * 1e3 << " mm, Sparrow " << sparrow * 1e3 << " mm, "
+                  << ray * 100 << " % dip " << rayleigh * 1e3 << " mm\n" << std::flush;
+    }
+    return 0;
+}
+
 int cmd_fixedpoint(const Args& a) {
     const Acquisition acq = io::read_acquisition(get(a, "in", "data.h5"));
     const Grid grid = default_grid(acq);
@@ -550,7 +636,7 @@ int cmd_doppler(const Args& a) {
 
 int main(int argc, char** argv) {
     if (argc < 2) {
-        std::cerr << "usage: usbf simulate|run|bmode|doppler|noise|fixedpoint|export-vectors [--options]\n";
+        std::cerr << "usage: usbf simulate|run|bmode|doppler|noise|sparrow|fixedpoint|export-vectors [--options]\n";
         return 2;
     }
     try {
@@ -562,6 +648,7 @@ int main(int argc, char** argv) {
         if (cmd == "doppler") return cmd_doppler(a);
         if (cmd == "fixedpoint") return cmd_fixedpoint(a);
         if (cmd == "noise") return cmd_noise(a);
+        if (cmd == "sparrow") return cmd_sparrow(a);
         if (cmd == "export-vectors") return cmd_export_vectors(a);
         std::cerr << "unknown command: " << cmd << "\n";
         return 2;

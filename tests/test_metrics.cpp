@@ -2,6 +2,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cmath>
 #include <random>
 
@@ -51,4 +52,46 @@ TEST(Contrast, CnrAndGcnr) {
 
 TEST(Contrast, Sbr) {
     EXPECT_NEAR(sbr({4.0, 4.0}, {1.0, 3.0}), 4.0 / std::sqrt(2.0), 1e-12);
+}
+
+namespace {
+// Two equal Gaussians (sigma) at +-d/2, sampled every 0.1 on [-40, 40].
+std::vector<double> gauss_pair(double d, double sigma, std::vector<double>& x) {
+    std::vector<double> v(801);
+    x.resize(v.size());
+    for (std::size_t i = 0; i < v.size(); ++i) {
+        x[i] = static_cast<double>(i) * 0.1 - 40.0;
+        v[i] = std::exp(-0.5 * (x[i] - d / 2) * (x[i] - d / 2) / (sigma * sigma)) +
+               std::exp(-0.5 * (x[i] + d / 2) * (x[i] + d / 2) / (sigma * sigma));
+    }
+    return v;
+}
+}  // namespace
+
+TEST(PairDip, SparrowLimitOfTwoGaussiansIsTwoSigma) {
+    // The sum of two equal Gaussians has a central dip only for d > 2 sigma.
+    const double sigma = 10.0;
+    std::vector<double> x;
+    EXPECT_NEAR(pair_dip(gauss_pair(1.9 * sigma, sigma, x), x, 1.9 * sigma), 0.0, 1e-9);
+    EXPECT_GT(pair_dip(gauss_pair(2.2 * sigma, sigma, x), x, 2.2 * sigma), 1e-3);
+    EXPECT_GT(pair_dip(gauss_pair(4.0 * sigma, sigma, x), x, 4.0 * sigma), 0.5);
+}
+
+TEST(PairDip, RippleAwayFromTheTargetsDoesNotCount) {
+    // One lobe plus a far side lobe: a dip exists in the profile, but not between +-s.
+    std::vector<double> x(801), v(801);
+    for (std::size_t i = 0; i < v.size(); ++i) {
+        x[i] = static_cast<double>(i) * 0.1 - 40.0;
+        v[i] = std::exp(-0.5 * x[i] * x[i] / 25.0) + 0.5 * std::exp(-0.5 * (x[i] - 25.0) * (x[i] - 25.0) / 4.0);
+    }
+    EXPECT_NEAR(pair_dip(v, x, 4.0), 0.0, 1e-12);
+}
+
+TEST(LobeDip, SingleLobeIsZeroAndTwinPeakIsNot) {
+    std::vector<double> x;
+    const auto one = gauss_pair(0.0, 10.0, x);
+    EXPECT_NEAR(lobe_dip(one, 400), 0.0, 1e-12);
+    const auto twin = gauss_pair(25.0, 10.0, x);  // twin peak, dip ~ 8 % inside the -6 dB lobe
+    const auto pk = static_cast<std::size_t>(std::max_element(twin.begin(), twin.end()) - twin.begin());
+    EXPECT_GT(lobe_dip(twin, pk), 0.05);
 }

@@ -20,6 +20,18 @@ Resolution measure_psf(const Image& env, const Grid& grid, double x0, double z0,
 // Width of a 1-D profile at `level` (relative to its value at index `peak`), with linear interpolation.
 double profile_width(const std::vector<double>& v, std::size_t peak, double spacing, double level);
 
+// Two-point resolution (Prakash et al. 2024, Section 2.6). `profile` is a lateral profile sampled
+// at positions `x` across two equal targets at x = -s/2 and +s/2. Returns the relative dip
+// 1 - valley / min(left peak, right peak), where the peaks are the maxima over s/4 <= |x| <= s on
+// each side and the valley the minimum over |x| <= s/4, so ripple away from the targets cannot
+// pass for a resolved pair. A merged lobe gives 0. Sparrow's limit is the smallest s with a dip.
+double pair_dip(const std::vector<double>& profile, const std::vector<double>& x, double s);
+
+// Deepest dip inside the -6 dB main lobe around `peak` of a single-target profile: at each sample,
+// 1 - v / min(max to its left, max to its right) within the lobe. 0 for a single-peaked lobe.
+// Sparrow's criterion is only meaningful when this is ~0.
+double lobe_dip(const std::vector<double>& profile, std::size_t peak);
+
 // Pixel samples inside a disc / annulus centred at (xc, zc).
 std::vector<double> sample_disc(const Image& img, const Grid& grid, double xc, double zc, double r);
 std::vector<double> sample_annulus(const Image& img, const Grid& grid, double xc, double zc, double r_in, double r_out);

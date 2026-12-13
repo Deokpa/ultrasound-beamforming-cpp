@@ -130,20 +130,72 @@ cannot be compared with pulse-echo ultrasound, so this table compares rankings o
 | Lowest SBR | DAS, MV, EIGMV, SLSC (★) | DAS 106, SLSC 72, MV 40 | Yes |
 | Noise tolerance good | pDAS, DMAS, SLSC, GSC, FD | SLSC best (−17 dB), CF/F-DMAS/pDAS 1–2 dB better than DAS | Yes |
 | Noise tolerance poor | DAS, MV, EIGMV, TR | MV worst (−0.2 dB), DAS −8.9 dB | Yes |
-| Best resolution | DAS, UBP, pDAS (★★★★, Sparrow) | MV best by FWHM (0.22 mm); DAS among the widest | **No**, see below |
+| Best resolution | DAS, UBP, pDAS (★★★★, Sparrow) | MV/EIGMV best by FWHM and by two-point dip; DAS and SLSC among the widest by two-point dip | **No** for MV, see below |
 
-**The resolution disagreement is a difference of metric, not necessarily of implementation.**
-Prakash et al. use Sparrow's criterion: two point sources moved apart in 1 µm steps until the
-dip between them appears. They argue that FWHM of a single point is biased for nonlinear and
-adaptive methods. We report single-point FWHM. Whether MV really resolves two points better is
-the next experiment (Sparrow study, below).
+**The resolution disagreement is partly a difference of metric.** Prakash et al. use Sparrow's
+criterion (two point sources moved apart in 1 µm steps until a dip appears between them) and
+argue that single-point FWHM is biased for nonlinear and adaptive methods. Section 3.1 repeats
+their two-point test.
+
+### 3.1 Two-point resolution (Sparrow study)
+
+`usbf sparrow` simulates two equal point targets at 27.5 mm depth (11 plane waves −10°…10°,
+f# 1.5, noise-free built-in simulator), separated laterally by *s*. The lateral profile is the
+envelope maximum over ±λ in depth, sampled every λ/40 (7.7 µm). The dip is
+1 − valley / min(left peak, right peak). The peaks are taken over s/4 ≤ |x| ≤ s and the valley
+over |x| ≤ s/4, so ripple elsewhere cannot count as a resolved pair (`pair_dip`). The smallest *s*
+with a dip above a level is found by a 50 µm scan, then bisection to 1 µm. Data:
+[results/sparrow.csv](results/sparrow.csv). Reproduce with `./build/usbf sparrow`.
+
+Two levels are reported:
+
+* **Sparrow** is the first dip above 0.1 %. Sparrow's criterion assumes a single-peaked main
+  lobe. It is left empty when one target alone already has a dip of 0.1 % or more inside its
+  −6 dB lobe (`lobe_dip`, last column). Otherwise the test cannot tell two targets from the
+  method's own ripple.
+* **19 % dip** is the dip of two incoherent sinc² PSFs at Rayleigh's separation. It is defined for
+  every method, so the comparison below uses it.
+
+| Method | Single-point FWHM (mm) | Sparrow (mm) | 19 % dip (mm) | 19 % dip / FWHM | Single-target lobe dip |
+|---|---|---|---|---|---|
+| DAS | 0.683 | 0.559 | 0.748 | 1.10 | 0 |
+| DAS+CF | 0.563 | 0.258 | 0.622 | 1.11 | 0 |
+| DAS+SCF | 0.448 | – | 0.491 | 1.09 | 4.0 % |
+| DAS+SNRD | 0.655 | 0.532 | 0.690 | 1.05 | 0 |
+| pDAS (p=2) | 0.564 | 0.478 | 0.606 | 1.08 | 0.05 % |
+| pDAS (p=3) | 0.508 | – | 0.545 | 1.07 | 1.2 % |
+| DMAS | 0.560 | 0.477 | 0.598 | 1.07 | 0 |
+| F-DMAS | 0.588 | – | 0.555 | 0.94 | 5.2 % |
+| MV | 0.148 | – | 0.327 | **2.20** | 1.8 % |
+| EIGMV | 0.149 | – | 0.335 | **2.25** | 1.9 % |
+| SLSC | 1.614 | – | 0.752 | **0.47** | 4.6 % |
+
+Findings:
+
+* **FWHM overstates MV's resolution by a factor of 2.2.** By FWHM, MV is 4.6× sharper than DAS.
+  By the two-point test it is 2.3× better (0.33 vs 0.75 mm). For the linear and mildly nonlinear
+  methods (DAS, CF, SNRD, pDAS, DMAS), the two-point distance is 1.05–1.11× FWHM. This
+  supports Prakash's point that single-point FWHM is biased for adaptive methods.
+* **MV and EIGMV still resolve two points best here.** The ranking does not flip to Prakash's
+  "DAS among the best". Likely reasons, not tested here: Prakash et al. image photoacoustic sources
+  (one-way, no plane-wave compounding, broadband sources) with a different array and depth. Their
+  MV may also be set up differently (subarray length, loading). This disagreement stays open.
+* **SLSC is the opposite case.** Its FWHM (1.61 mm) is wide because the coherence is computed over
+  an axial kernel, but two targets are separated at 0.75 mm, about the same distance as DAS.
+* **Sparrow (dip > 0.1 %) is fragile for nonlinear methods.** Six of the 11 methods show a small
+  dip (1–5 %) inside the main lobe of a single target, so Sparrow's limit is not defined for them.
+  For DAS+CF the dip is not monotonic in *s*: a 0.1–1 % dip appears at 0.26 mm, but 19 % is only
+  reached at 0.62 mm. Prakash et al. report Sparrow for all methods; whether their
+  images had the same in-lobe ripple is not known here.
+* Limits: one depth, noise-free and coherent targets (in phase at equal depth). The profile takes
+  the maximum over ±λ in depth, which favours methods whose peak moves slightly in depth.
 
 ## 4. Open items
 
 | Check | Status | What it needs |
 |---|---|---|
 | PICMUS benchmark data (in-silico resolution and contrast phantoms) with published DAS reference values | Not run: the PICMUS servers (creatis.insa-lyon.fr, ustb.no) are not reachable from the CI/cloud environment | The two simulation HDF5 files downloaded once on a PC and provided to the repository (not committed) |
-| Sparrow two-point resolution (Prakash §2.6) | Next development step | Nothing: the C++ simulator can generate the point pairs |
+| Two-point resolution at other depths, with noise, and with incoherent (random-phase) targets | Planned | Nothing: `usbf sparrow --z` and the noise generator exist |
 | Photoacoustic mode on Prakash's geometry (L7-4, 27.5 mm, k-Wave) | Planned | k-Wave run on a PC with MATLAB |
 | EIGMV in the independent check | Not included (slow in pure NumPy) | – |
 
