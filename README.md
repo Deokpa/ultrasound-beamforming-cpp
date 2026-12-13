@@ -64,7 +64,7 @@ Full numbers: [docs/benchmarks.md](docs/benchmarks.md).
 | v1 | Transmit-delay tables per column, receive delay once per element, aperture-only loop | **3.0×** on 4 threads (110 ms), **3.8×** on 1 thread (331 ms) |
 | v2 | Loop reordering over 64-depth tiles: each RF channel read as a forward stream | **5.7×** on 4 threads (65 ms), **5.1×** on 1 thread (277 ms); 1.9× over v1 |
 | v3 | AVX2 8-lane gather (chosen at run time), apodization lookup table, sqrt receive distance | **8.3×** on 4 threads (48 ms), **8.9×** on 1 thread (185 ms); 1.5× over v2 |
-| v4 | OpenMP scaling study (1–N threads) | – |
+| v4 | OpenMP scaling study (1–4 threads) and loop schedule, no kernel change ([details](docs/bench/scaling.md)) | 3.9–4.2× from 1 to 4 threads for DAS, MV and SLSC (≥ 98 % efficiency); static schedule 18–23 % slower than dynamic |
 | v5 | CUDA DAS (optional) | – |
 
 ## Results (Field II, 128-element L7-4-like probe, 11 plane waves from −10° to 10°)

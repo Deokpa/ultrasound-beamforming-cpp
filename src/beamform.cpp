@@ -13,6 +13,39 @@
 
 namespace usbf {
 
+namespace {
+
+// Sets the OpenMP run-time schedule for `schedule(runtime)` loops and restores the caller's
+// setting afterwards, so a BeamformParams choice does not leak into other code.
+class ScheduleScope {
+public:
+    explicit ScheduleScope(const BeamformParams& p) {
+#ifdef USBF_HAS_OPENMP
+        omp_get_schedule(&old_kind_, &old_chunk_);
+        const omp_sched_t kind = p.schedule == Schedule::Static   ? omp_sched_static
+                                 : p.schedule == Schedule::Guided ? omp_sched_guided
+                                                                  : omp_sched_dynamic;
+        omp_set_schedule(kind, p.chunk);
+#else
+        (void)p;
+#endif
+    }
+    ~ScheduleScope() {
+#ifdef USBF_HAS_OPENMP
+        omp_set_schedule(old_kind_, old_chunk_);
+#endif
+    }
+    ScheduleScope(const ScheduleScope&) = delete;
+    ScheduleScope& operator=(const ScheduleScope&) = delete;
+private:
+#ifdef USBF_HAS_OPENMP
+    omp_sched_t old_kind_{};
+    int old_chunk_ = 0;
+#endif
+};
+
+} // namespace
+
 double time_of_flight(const Acquisition& acq, std::size_t tx, double x, double z, double xe, double c) {
     const double d_rx = std::hypot(x - xe, z);
     if (acq.mode == Mode::Photoacoustic) return d_rx / c;
@@ -93,11 +126,12 @@ Image beamform_v1(const Acquisition& acq, const Grid& grid, const Combiner& comb
     if (!std::is_sorted(ex.begin(), ex.end())) throw std::invalid_argument("beamform: elem_x must be ascending");
 
     const auto nx = static_cast<long long>(grid.nx());
+    const ScheduleScope sched(p);
 #pragma omp parallel
     {
         std::vector<float> s(ne), w(ne);
         std::vector<double> tx_idx(ntx * nz); // [tx][iz], in samples, t0 removed
-#pragma omp for schedule(dynamic, 4)
+#pragma omp for schedule(runtime)
         for (long long ix = 0; ix < nx; ++ix) {
             const double x = grid.x[static_cast<std::size_t>(ix)];
             for (std::size_t tx = 0; tx < ntx; ++tx)
@@ -179,13 +213,14 @@ Image beamform_tiled(const Acquisition& acq, const Grid& grid, const Combiner& c
     const std::size_t cap = tz + 2 * h;
     const std::size_t n_tiles_z = (nz + tz - 1) / tz;
     const auto n_items = static_cast<long long>(grid.nx() * n_tiles_z);
+    const ScheduleScope sched(p);
 #pragma omp parallel
     {
         std::vector<float> s(cap * ne), w(cap * ne);  // [row][e]
         std::vector<std::size_t> n_active(cap);
         std::vector<double> tx_idx(ntx * cap), rx(cap), half_a(cap);
         std::vector<float> acc(cap), out(tz);
-#pragma omp for schedule(dynamic, 4)
+#pragma omp for schedule(runtime)
         for (long long item = 0; item < n_items; ++item) {
             const std::size_t ix = static_cast<std::size_t>(item) / n_tiles_z;
             const std::size_t z0 = (static_cast<std::size_t>(item) % n_tiles_z) * tz;

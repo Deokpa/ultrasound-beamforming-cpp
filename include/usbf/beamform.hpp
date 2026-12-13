@@ -28,12 +28,19 @@ enum class Kernel {
 // true when the V3Simd kernel runs vectorised on this machine.
 bool simd_available();
 
+// OpenMP loop schedule of the optimised kernels (v1-v3); the v0 reference keeps dynamic,4.
+// Work items are (column, depth tile) pairs, whose cost grows with depth (wider aperture) and
+// shrinks near the array edges (clipped aperture). See docs/bench/scaling.md.
+enum class Schedule { Static, Dynamic, Guided };
+
 struct BeamformParams {
     double f_number = 1.5;           // receive f-number (Perrot et al. 2021); <= 0 means full aperture
     Apodization apod = Apodization::Hann;
     double c = 0.0;                  // beamforming speed of sound; 0 = use Acquisition::c
     Kernel kernel = Kernel::V3Simd;
     std::size_t tile_z = 64;         // V2: pixels per depth tile
+    Schedule schedule = Schedule::Dynamic;
+    int chunk = 4;                   // work items per OpenMP chunk (0 = implementation default)
 };
 
 // Delayed and transmit-compounded samples of one pixel, one entry per receive element.

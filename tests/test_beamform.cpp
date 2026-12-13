@@ -417,3 +417,21 @@ TEST(Snrd, BehavesLikeCfInNoiseAndLikeDasOnSignal) {
     EXPECT_GT(combine_one("das_snrd", s) / das, 0.95f);
     EXPECT_LT(combine_one("das_cf", s) / das, 0.95f);
 }
+
+TEST(Parallel, LoopScheduleDoesNotChangeTheImage) {
+    // Work items are independent, so every OpenMP schedule must give a bit-identical image.
+    const Acquisition acq = simulate(point_phantom({0.0, 2e-3}, {14e-3, 18e-3}), small_probe(Mode::PlaneWave));
+    const Grid g = Grid::uniform(-4e-3, 4e-3, acq.wavelength() / 2, 12e-3, 20e-3, acq.wavelength() / 8);
+    for (const std::string m : {"das", "slsc"}) {
+        const auto cm = make_combiner(m);
+        BeamformParams bp;
+        bp.tile_z = 16;
+        const Image ref = beamform(acq, g, *cm, bp);
+        for (Schedule s : {Schedule::Static, Schedule::Guided, Schedule::Dynamic})
+            for (int chunk : {0, 1, 7}) {
+                bp.schedule = s;
+                bp.chunk = chunk;
+                EXPECT_EQ(beamform(acq, g, *cm, bp).data, ref.data) << m << " chunk " << chunk;
+            }
+    }
+}
