@@ -46,6 +46,23 @@ private:
 
 } // namespace
 
+double directivity_f_number(double element_width, double lambda_min, double threshold) {
+    if (!(element_width > 0.0) || !(lambda_min > 0.0) || !(threshold > 0.0 && threshold < 1.0))
+        throw std::invalid_argument("directivity_f_number: width, wavelength > 0 and 0 < threshold < 1");
+    const double r = element_width / lambda_min;
+    auto directivity = [&](double a) {
+        const double u = std::numbers::pi * r * std::sin(a);
+        return std::cos(a) * (u == 0.0 ? 1.0 : std::sin(u) / u);
+    };
+    // D falls monotonically from 1 at a = 0 to its first zero; bisect on [0, first zero or pi/2].
+    double lo = 0.0, hi = r > 1.0 ? std::asin(1.0 / r) : 0.5 * std::numbers::pi;
+    for (int i = 0; i < 100; ++i) {
+        const double mid = 0.5 * (lo + hi);
+        (directivity(mid) > threshold ? lo : hi) = mid;
+    }
+    return 1.0 / (2.0 * std::tan(0.5 * (lo + hi)));
+}
+
 double time_of_flight(const Acquisition& acq, std::size_t tx, double x, double z, double xe, double c) {
     const double d_rx = std::hypot(x - xe, z);
     if (acq.mode == Mode::Photoacoustic) return d_rx / c;

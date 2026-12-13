@@ -6,6 +6,9 @@
 //                                                      AWGN robustness sweep, one CSV row per run
 //   usbf sparrow --out sparrow.csv [--z 27.5e-3] [--methods all] [--tol 1e-6]
 //                                                      two-point (Sparrow) resolution of every method
+//   usbf ablation --points p.h5 --cyst c.h5 --out ablation.csv [--methods das] [--apods hann,boxcar]
+//                 [--fnums 0.5:0.1:3.0] [--cs 1460:10:1620] [--width 0.25e-3]
+//                                                      f-number / speed-of-sound sweep (Perrot 2021)
 //   usbf fixedpoint --in data.h5 [--out table.md]      bit-width sweep of the fixed-point DAS
 //   usbf export-vectors --out dir                      FPGA test vectors for a small synthetic case
 //   usbf bmode --in data.h5 --out img.pgm [--method das] [--tgc-alpha 0.5] [--tgc 10:0,30:6]
@@ -402,6 +405,109 @@ int cmd_sparrow(const Args& a) {
     return 0;
 }
 
+// f-number and speed-of-sound ablation (Perrot et al. 2021, "So you think you can DAS?", Sections 2D,
+// 2E and 4A): the same Field II data beamformed with a range of receive f-numbers and beamforming
+// speeds of sound. Lateral/axial FWHM from the point phantom, CNR/gCNR from the cyst phantom. The
+// directivity-based f-number (directivity_f_number) is computed from the element width and the
+// -6 dB band of the data and printed next to the sweep.
+int cmd_ablation(const Args& a) {
+    const Acquisition pts = io::read_acquisition(get(a, "points", "data/fieldii_points.h5"));
+    const Acquisition cys = io::read_acquisition(get(a, "cyst", "data/fieldii_cyst.h5"));
+    const std::filesystem::path out = get(a, "out", "ablation.csv");
+    if (out.has_parent_path()) std::filesystem::create_directories(out.parent_path());
+    const std::vector<double> fnums = parse_range(get(a, "fnums", "0.5:0.1:3.0"));
+    const std::vector<double> speeds = parse_range(get(a, "cs", "1460:10:1620"));
+    const std::vector<std::string> methods = split(get(a, "methods", "das"), ',');
+    const std::vector<std::string> apods = split(get(a, "apods", "hann,boxcar"), ',');
+    const double width = std::stod(get(a, "width", "0.25e-3"));  // Field II element width (matlab/)
+    const double dr = std::stod(get(a, "dr", "60"));
+    const double c0 = pts.c;
+
+    // -6 dB band of the mean channel power spectrum of the 0-degree transmit (DFT on a 25 kHz grid).
+    const std::size_t tx0 = pts.n_tx / 2;
+    std::vector<double> freqs, power;
+    for (double f = 0.0; f <= 0.5 * pts.fs; f += 25e3) {
+        double pw = 0.0;
+        const double w = 2.0 * std::numbers::pi * f / pts.fs;
+        for (std::size_t e = 0; e < pts.n_elem; ++e) {
+            const float* ch = pts.channel(tx0, e);
+            double re = 0.0, im = 0.0;
+            for (std::size_t n = 0; n < pts.n_samp; ++n) {
+                re += ch[n] * std::cos(w * static_cast<double>(n));
+                im -= ch[n] * std::sin(w * static_cast<double>(n));
+            }
+            pw += re * re + im * im;
+        }
+        freqs.push_back(f);
+        power.push_back(pw);
+    }
+    const auto ipk = static_cast<std::size_t>(std::max_element(power.begin(), power.end()) - power.begin());
+    std::size_t ilo = ipk, ihi = ipk;
+    while (ilo > 0 && power[ilo - 1] >= 0.25 * power[ipk]) --ilo;
+    while (ihi + 1 < power.size() && power[ihi + 1] >= 0.25 * power[ipk]) ++ihi;
+    const double f_lo = freqs[ilo], f_hi = freqs[ihi];
+    const double f_dir = directivity_f_number(width, c0 / f_hi);
+    std::cout << "-6 dB band " << f_lo * 1e-6 << "-" << f_hi * 1e-6 << " MHz (peak " << freqs[ipk] * 1e-6
+              << " MHz); element width " << width * 1e3 << " mm = " << width * f_hi / c0
+              << " lambda_min; directivity f-number (Perrot eq. 12-14, -3 dB) " << f_dir << "\n";
+
+    auto make_grid = [](const Acquisition& acq, double stretch) {
+        double z_max = 0.0;
+        for (double z : acq.point_z) z_max = std::max(z_max, z + 5e-3);
+        for (std::size_t i = 0; i < acq.cyst_z.size(); ++i) z_max = std::max(z_max, acq.cyst_z[i] + 2.5 * acq.cyst_r[i]);
+        const double half = 0.5 * acq.aperture_length();
+        return Grid::uniform(-half, half, acq.wavelength() / 3, 5e-3, z_max * stretch, acq.wavelength() / 16);
+    };
+    const double c_max = *std::max_element(speeds.begin(), speeds.end());
+    const Grid gp = make_grid(pts, std::max(1.0, c_max / c0) + 0.02);
+    const Grid gc = make_grid(cys, std::max(1.0, c_max / c0) + 0.02);
+
+    std::ofstream csv(out);
+    csv << "sweep,method,apod,f_number,c,fwhm_lat_mm,fwhm_ax_mm,n_points,cnr,gcnr,contrast_db,directivity_f_number\n";
+    // With c != c0 a target at depth z appears at about z c / c0 (two-way time 2 z / c0), so the
+    // search positions are scaled; the lateral position does not change.
+    auto evaluate = [&](const std::string& sweep, const std::string& m, const std::string& ap, double fn, double c) {
+        BeamformParams bp;
+        bp.f_number = fn;
+        bp.c = c;
+        bp.apod = ap == "boxcar" ? Apodization::Boxcar : ap == "tukey" ? Apodization::Tukey50 : Apodization::Hann;
+        const auto comb = make_combiner(m);
+        const double k = c / c0;
+        const Image ep = detect(beamform(pts, gp, *comb, bp), *comb);
+        double lat = 0.0, ax = 0.0;
+        int n = 0;
+        for (std::size_t i = 0; i < pts.point_x.size(); ++i) {
+            const auto r = measure_psf(ep, gp, pts.point_x[i], pts.point_z[i] * k, 1.5e-3);
+            if (r.valid) { lat += r.fwhm_lateral; ax += r.fwhm_axial; ++n; }
+        }
+        Image ec = detect(beamform(cys, gc, *comb, bp), *comb);
+        const float mx = *std::max_element(ec.data.begin(), ec.data.end());
+        for (auto& v : ec.data) v /= (mx > 0 ? mx : 1.0f);
+        const Image db = log_compress(ec, dr);
+        double cn = 0.0, gc_sum = 0.0, con = 0.0;
+        for (std::size_t i = 0; i < cys.cyst_x.size(); ++i) {
+            const double cx = cys.cyst_x[i], cz = cys.cyst_z[i] * k, rr = cys.cyst_r[i];
+            const auto in_db = sample_disc(db, gc, cx, cz, 0.8 * rr), out_db = sample_annulus(db, gc, cx, cz, 1.2 * rr, 1.8 * rr);
+            cn += cnr(in_db, out_db);
+            con += mean(in_db) - mean(out_db);
+            gc_sum += gcnr(sample_disc(ec, gc, cx, cz, 0.8 * rr), sample_annulus(ec, gc, cx, cz, 1.2 * rr, 1.8 * rr));
+        }
+        const double nc = static_cast<double>(std::max<std::size_t>(cys.cyst_x.size(), 1));
+        const double nan = std::numeric_limits<double>::quiet_NaN();
+        csv << sweep << ',' << m << ',' << ap << ',' << json_num(fn) << ',' << json_num(c) << ','
+            << json_num(n ? lat / n * 1e3 : nan) << ',' << json_num(n ? ax / n * 1e3 : nan) << ',' << n << ','
+            << json_num(cn / nc) << ',' << json_num(gc_sum / nc) << ',' << json_num(con / nc) << ',' << json_num(f_dir)
+            << '\n' << std::flush;
+    };
+    for (const auto& m : methods)
+        for (const auto& ap : apods) {
+            for (double fn : fnums) evaluate("f_number", m, ap, fn, c0);
+            for (double c : speeds) evaluate("c", m, ap, std::stod(get(a, "fnum", "1.5")), c);
+            std::cout << "  " << m << " / " << ap << " done\n" << std::flush;
+        }
+    return 0;
+}
+
 int cmd_fixedpoint(const Args& a) {
     const Acquisition acq = io::read_acquisition(get(a, "in", "data.h5"));
     const Grid grid = default_grid(acq);
@@ -636,7 +742,7 @@ int cmd_doppler(const Args& a) {
 
 int main(int argc, char** argv) {
     if (argc < 2) {
-        std::cerr << "usage: usbf simulate|run|bmode|doppler|noise|sparrow|fixedpoint|export-vectors [--options]\n";
+        std::cerr << "usage: usbf simulate|run|bmode|doppler|noise|sparrow|ablation|fixedpoint|export-vectors [--options]\n";
         return 2;
     }
     try {
@@ -649,6 +755,7 @@ int main(int argc, char** argv) {
         if (cmd == "fixedpoint") return cmd_fixedpoint(a);
         if (cmd == "noise") return cmd_noise(a);
         if (cmd == "sparrow") return cmd_sparrow(a);
+        if (cmd == "ablation") return cmd_ablation(a);
         if (cmd == "export-vectors") return cmd_export_vectors(a);
         std::cerr << "unknown command: " << cmd << "\n";
         return 2;

@@ -100,6 +100,12 @@ Image beamform_reference(const Acquisition& acq, const Grid& grid, const Combine
 std::unique_ptr<Combiner> make_combiner(const std::string& name);
 std::vector<std::string> available_methods();
 
+// Receive f-number from element directivity (Perrot et al. 2021, Ultrasonics 111:106309, eqs. 11-14):
+// the acceptance half-angle a is where D(a) = cos(a) sinc(pi W/lambda sin a) falls to `threshold`
+// (0.71, i.e. -3 dB), and f# = 1 / (2 tan a). Use the shortest wavelength in the band,
+// lambda_min = c / (f0 + B/2). W/lambda = 1 gives f# ~ 1.2.
+double directivity_f_number(double element_width, double lambda_min, double threshold = 0.71);
+
 // Time of flight from the transmit to pixel (x, z) and back to element xe.
 double time_of_flight(const Acquisition& acq, std::size_t tx, double x, double z, double xe, double c);
 

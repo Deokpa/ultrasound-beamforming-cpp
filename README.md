@@ -62,6 +62,17 @@ resolution by a factor of 2.2: two targets are separated at 0.33 mm, against 0.1
 still the best method here (DAS 0.75 mm), while Prakash ranks DAS above MV. That disagreement
 stays open. Details: [docs/validation.md](docs/validation.md#31-two-point-resolution-sparrow-study).
 
+Parameter ablation after Perrot 2021 ([docs/ablation.md](docs/ablation.md)) checks the delays and
+looks for the best settings.
+* **Speed of sound:** a sweep from 1460 to 1620 m/s gives the sharpest DAS, CF and MV images at
+  1540 m/s, the speed used in the simulation. A 5 % error widens DAS by 24–44 %. MV is more
+  sensitive: a 2.6 % error nearly doubles its width.
+* **f-number:**
+  * Perrot's element-directivity rule gives f# 0.99 for this probe.
+  * Hann DAS reaches its best CNR at f# 0.7 (3.60, against 3.04 at the default 1.5).
+  * DAS+CF prefers about f# 2.
+  * MV prefers the full aperture.
+
 ## Optimization roadmap
 
 The **v0 baseline** (scalar, per-sample time of flight, OpenMP over columns) stays in the library
@@ -178,6 +189,10 @@ error in the vessel vs 9.3 % for Kasai with nominal f0 and 80 % without the clut
 Noise-robustness sweep (one CSV row per method, SNR and noise realisation):
 `./build/usbf noise --in data/fieldii_cyst.h5 --out noise.csv --snr inf,20,10,0,-10,-20,-30 --seeds 3`,
 then `python3 scripts/plot_noise.py` ([docs/noise.md](docs/noise.md)).
+
+Two-point resolution and parameter ablation: `./build/usbf sparrow --out sparrow.csv` and
+`./build/usbf ablation --points data/fieldii_points.h5 --cyst data/fieldii_cyst.h5 --out ablation.csv`
+([docs/validation.md](docs/validation.md), [docs/ablation.md](docs/ablation.md)).
 
 Options of `usbf run`: `--methods das,das_cf,...|all`, `--fnum 1.5`, `--c 1540` (beamforming
 speed of sound), `--dx`, `--dz`, `--zmin`, `--zmax`, `--dr 60`.
