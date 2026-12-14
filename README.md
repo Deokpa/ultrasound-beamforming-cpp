@@ -73,6 +73,13 @@ looks for the best settings.
   * DAS+CF prefers about f# 2.
   * MV prefers the full aperture.
 
+Stolt's f-k migration (Garcia 2013) is the Fourier-domain alternative to DAS, with an independent
+NumPy implementation ([docs/fkmig.md](docs/fkmig.md)).
+* **Agreement:** it places the wires within 18 µm of the DAS peaks. NumPy and C++ agree to
+  −40 dB.
+* **Resolution:** lateral FWHM is 0.52 mm, between DAS at f# 1.5 (0.86 mm) and full-aperture DAS
+  (0.37 mm). The exploding-reflector approximation loses coherence beyond about f# 1.
+
 ## Optimization roadmap
 
 The **v0 baseline** (scalar, per-sample time of flight, OpenMP over columns) stays in the library
@@ -190,11 +197,15 @@ Noise-robustness sweep (one CSV row per method, SNR and noise realisation):
 `./build/usbf noise --in data/fieldii_cyst.h5 --out noise.csv --snr inf,20,10,0,-10,-20,-30 --seeds 3`,
 then `python3 scripts/plot_noise.py` ([docs/noise.md](docs/noise.md)).
 
+Fourier-domain reconstruction (Stolt's f-k migration, Garcia 2013), compared with DAS on the same
+data: `./build/usbf run --in data/fieldii_points.h5 --out results/fk --methods fkmig,das`
+([docs/fkmig.md](docs/fkmig.md)).
+
 Two-point resolution and parameter ablation: `./build/usbf sparrow --out sparrow.csv` and
 `./build/usbf ablation --points data/fieldii_points.h5 --cyst data/fieldii_cyst.h5 --out ablation.csv`
 ([docs/validation.md](docs/validation.md), [docs/ablation.md](docs/ablation.md)).
 
-Options of `usbf run`: `--methods das,das_cf,...|all`, `--fnum 1.5`, `--c 1540` (beamforming
+Options of `usbf run`: `--methods das,das_cf,...|all` (plus `fkmig`), `--apod hann|boxcar|tukey`, `--fnum 1.5`, `--c 1540` (beamforming
 speed of sound), `--dx`, `--dz`, `--zmin`, `--zmax`, `--dr 60`.
 
 ## Layout
@@ -267,6 +278,9 @@ code (`src/combiners.cpp`) refer to Table 1 / Section 2.3 of [1].
 15. A. J. Zimbico et al., "Eigenspace generalized sidelobe canceller combined with SNR dependent
    coherence factor for plane wave imaging," *BioMedical Engineering OnLine* 17 (2018).
    [doi:10.1186/s12938-018-0541-1](https://doi.org/10.1186/s12938-018-0541-1) — SNRD parameters for plane waves.
+16. D. Garcia, L. Le Tarnec, S. Muth, E. Montagnon, J. Porée, G. Cloutier, "Stolt's f-k migration
+   for plane wave ultrasound imaging," *IEEE Trans. Ultrason. Ferroelectr. Freq. Control* 60(9),
+   1853–1867 (2013). [doi:10.1109/TUFFC.2013.2771](https://doi.org/10.1109/TUFFC.2013.2771) — f-k migration.
 
 The papers are cited, not redistributed: no PDF, figure or text from them is included in this
 repository. All figures here are produced by this code.

@@ -1,7 +1,7 @@
 // usbf: command-line front end.
 //
 //   usbf simulate --phantom points|cyst --out data.h5 [--mode pw|pa] [--angles -10:2:10] [--snr 20]
-//   usbf run --in data.h5 --out results/<name> [--methods das,das_cf,...] [--fnum 1.5] [--dr 60]
+//   usbf run --in data.h5 --out results/<name> [--methods das,das_cf,...,fkmig] [--fnum 1.5] [--apod hann] [--dr 60]
 //   usbf noise --in data.h5 --out noise.csv [--snr inf,30,20,10,0,-10] [--seeds 3] [--methods ...]
 //                                                      AWGN robustness sweep, one CSV row per run
 //   usbf sparrow --out sparrow.csv [--z 27.5e-3] [--methods all] [--tol 1e-6]
@@ -19,6 +19,7 @@
 // `run` beamforms every method on the same grid, computes the envelope and the metrics and writes
 // <out>/images.h5 and <out>/metrics.json.
 #include "usbf/beamform.hpp"
+#include "usbf/fkmig.hpp"
 #include "usbf/bmode.hpp"
 #include "usbf/doppler.hpp"
 #include "usbf/fixed_point.hpp"
@@ -133,6 +134,7 @@ int cmd_run(const Args& a) {
 
     BeamformParams bp;
     bp.f_number = std::stod(get(a, "fnum", "1.5"));
+    if (a.count("apod")) bp.apod = a.at("apod") == "boxcar" ? Apodization::Boxcar : a.at("apod") == "tukey" ? Apodization::Tukey50 : Apodization::Hann;
     if (a.count("c")) bp.c = std::stod(a.at("c"));
     const double dr = std::stod(get(a, "dr", "60"));
     const double lambda = acq.wavelength();
@@ -158,11 +160,15 @@ int cmd_run(const Args& a) {
     std::cout << "grid " << grid.nx() << " x " << grid.nz() << ", " << acq.n_tx << " tx, " << acq.n_elem
               << " elements\n";
     for (std::size_t m = 0; m < methods.size(); ++m) {
-        const auto comb = make_combiner(methods[m]);
+        // "fkmig" is not a channel combiner: Stolt's f-k migration replaces the delay engine.
+        const bool fk = methods[m] == "fkmig";
+        const auto comb = make_combiner(fk ? "das" : methods[m]);
         const auto t0 = std::chrono::steady_clock::now();
-        const Image rf = beamform(acq, grid, *comb, bp);
+        FkParams fp;
+        fp.c = bp.c;
+        const Image rf = fk ? fk_migrate(acq, grid, fp) : beamform(acq, grid, *comb, bp);
         const double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
-        Image env = detect(rf, *comb);
+        Image env = fk ? envelope(rf) : detect(rf, *comb);
         const float mx = *std::max_element(env.data.begin(), env.data.end());
         for (auto& v : env.data) v /= (mx > 0 ? mx : 1.0f);
         writer.add(methods[m], env, secs);

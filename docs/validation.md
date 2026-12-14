@@ -207,6 +207,7 @@ Findings:
 | PICMUS benchmark data (in-silico resolution and contrast phantoms) with published DAS reference values | Not run: the PICMUS servers (creatis.insa-lyon.fr, ustb.no) are not reachable from the CI/cloud environment | The two simulation HDF5 files downloaded once on a PC and provided to the repository (not committed) |
 | Two-point resolution at other depths, with noise, and with incoherent (random-phase) targets | Planned | Nothing: `usbf sparrow --z` and the noise generator exist |
 | Photoacoustic mode on Prakash's geometry (L7-4, 27.5 mm, k-Wave) | Planned | k-Wave run on a PC with MATLAB |
+| Stolt f-k migration (Garcia 2013) vs DAS, independent NumPy implementation | Done, [fkmig.md](fkmig.md): NumPy vs C++ −40 dB, peaks within 18 µm of DAS; CNR below DAS, unlike the paper's abstract (open) | Garcia's data or settings to reproduce their figures |
 | f-number and speed-of-sound ablation (Perrot 2021) | Done, [ablation.md](ablation.md): best c = simulated 1540 m/s for DAS, CF and MV; f-number optimum depends on the method | – |
 
 ## References
