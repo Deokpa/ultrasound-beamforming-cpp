@@ -44,6 +44,45 @@ public:
     }
 };
 
+// DAS weighted by the generalized coherence factor (P.-C. Li and M.-L. Li, "Adaptive imaging using
+// the generalized coherence factor," IEEE TUFFC 50(2), 128-141, 2003, doi:10.1109/TUFFC.2003.1182117).
+// With the N active channels v_n = w_n s_n and their aperture DFT p(k) = sum_n v_n e^{-2 pi i k n / N},
+//   GCF = sum_{|k| <= M0} |p(k)|^2 / sum_k |p(k)|^2 = sum_{|k| <= M0} |p(k)|^2 / (N sum_n v_n^2)   (Parseval)
+// i.e. the share of the aperture energy at the lowest spatial frequencies. M0 = 0 is the coherence
+// factor; M0 > 0 also keeps the slowly varying aperture patterns of speckle (diffuse scatterers) and
+// darkens it less. Here v is real RF (the paper does not tie the GCF to RF or baseband data), so
+// p(-k) = conj(p(k)) and only k = 0..M0 is evaluated.
+class DasGcf final : public Combiner {
+public:
+    explicit DasGcf(int m0) : m0_(m0) {}
+    std::string name() const override { return "das_gcf"; }
+    float combine(const PixelChannels& px) const override {
+        thread_local std::vector<double> v;
+        v.clear();
+        for (std::size_t e = 0; e < px.s.size(); ++e)
+            if (px.w[e] > 0.0f) v.push_back(static_cast<double>(px.w[e]) * px.s[e]);
+        const std::size_t n = v.size();
+        double sum = 0.0, energy = 0.0;
+        for (double x : v) { sum += x; energy += x * x; }
+        if (n == 0 || !(energy > 0.0)) return 0.0f;
+        double low = sum * sum;  // k = 0
+        const auto kmax = std::min<std::size_t>(static_cast<std::size_t>(m0_), (n - 1) / 2);
+        for (std::size_t k = 1; k <= kmax; ++k) {
+            double re = 0.0, im = 0.0;
+            const double w = -2.0 * std::numbers::pi * static_cast<double>(k) / static_cast<double>(n);
+            for (std::size_t i = 0; i < n; ++i) {
+                re += v[i] * std::cos(w * static_cast<double>(i));
+                im += v[i] * std::sin(w * static_cast<double>(i));
+            }
+            low += 2.0 * (re * re + im * im);  // k and -k
+        }
+        const double gcf = std::min(1.0, low / (static_cast<double>(n) * energy));
+        return static_cast<float>(sum * gcf);
+    }
+private:
+    int m0_;
+};
+
 // DAS weighted by the sign coherence factor (eq. 19), sensitivity p.
 class DasScf final : public Combiner {
 public:
@@ -321,6 +360,7 @@ Image detect(const Image& beamformed, const Combiner& comb) {
 std::unique_ptr<Combiner> make_combiner(const std::string& name) {
     if (name == "das") return std::make_unique<Das>();
     if (name == "das_cf") return std::make_unique<DasCf>();
+    if (name == "das_gcf") return std::make_unique<DasGcf>(1);
     if (name == "das_scf") return std::make_unique<DasScf>(1.0);
     if (name == "das_snrd") return std::make_unique<DasSnrd>(std::numbers::pi, 0.5);
     if (name == "pdas") return std::make_unique<PDas>(2.0);
@@ -334,7 +374,7 @@ std::unique_ptr<Combiner> make_combiner(const std::string& name) {
 }
 
 std::vector<std::string> available_methods() {
-    return {"das", "das_cf", "das_scf", "das_snrd", "pdas", "pdas3", "dmas", "fdmas", "mv", "eigmv", "slsc"};
+    return {"das", "das_cf", "das_gcf", "das_scf", "das_snrd", "pdas", "pdas3", "dmas", "fdmas", "mv", "eigmv", "slsc"};
 }
 
 } // namespace usbf
