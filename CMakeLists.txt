@@ -27,7 +27,8 @@ add_library(usbf
   src/fixed_point.cpp
   src/bmode.cpp
   src/doppler.cpp
-  src/linalg.cpp)
+  src/linalg.cpp
+  src/fkmig.cpp)
 # AVX2 inner loop: only this file is compiled for AVX2, the kernel is chosen at run time.
 include(CheckCXXCompilerFlag)
 check_cxx_compiler_flag(-mavx2 USBF_COMPILER_HAS_MAVX2)
@@ -82,7 +83,8 @@ if(USBF_BUILD_TESTS)
     tests/test_fixed_point.cpp
     tests/test_bmode.cpp
     tests/test_doppler.cpp
-    tests/test_linalg.cpp)
+    tests/test_linalg.cpp
+    tests/test_fkmig.cpp)
   target_link_libraries(usbf_tests PRIVATE usbf GTest::gtest_main)
   if(USBF_COMPILER_HAS_MAVX2 AND CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64|amd64")
     target_compile_definitions(usbf_tests PRIVATE USBF_HAS_AVX2)
