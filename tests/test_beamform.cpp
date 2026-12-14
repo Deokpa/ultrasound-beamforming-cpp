@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <numbers>
 #include <random>
 #include <cstdio>
 
@@ -465,4 +466,29 @@ TEST(Parallel, LoopScheduleDoesNotChangeTheImage) {
                 EXPECT_EQ(beamform(acq, g, *cm, bp).data, ref.data) << m << " chunk " << chunk;
             }
     }
+}
+
+TEST(Gcf, LiesBetweenCfAndDas) {
+    // GCF adds the |k| = 1 aperture frequencies to the DC term of CF, so CF <= GCF <= 1.
+    std::mt19937 rng(11);
+    std::normal_distribution<float> nd(0.0f, 1.0f);
+    for (int trial = 0; trial < 200; ++trial) {
+        const float mean = 0.05f * static_cast<float>(trial % 40);
+        std::vector<float> s(40);
+        for (auto& v : s) v = mean + nd(rng);
+        const float das = combine_one("das", s), cf = combine_one("das_cf", s), gcf = combine_one("das_gcf", s);
+        EXPECT_LE(std::abs(cf), std::abs(gcf) + 1e-5f) << "trial " << trial;
+        EXPECT_LE(std::abs(gcf), std::abs(das) + 1e-5f) << "trial " << trial;
+    }
+}
+
+TEST(Gcf, KeepsOneCycleApertureVariationThatCfRejects) {
+    // A DC offset plus exactly one cosine cycle across the aperture: all energy is at |k| <= 1, so
+    // GCF (M0 = 1) = 1 and the pixel keeps its DAS value, while CF = mean^2 / mean of squares < 1.
+    const std::size_t n = 32;
+    std::vector<float> s(n);
+    for (std::size_t i = 0; i < n; ++i)
+        s[i] = 1.0f + 0.8f * static_cast<float>(std::cos(2.0 * std::numbers::pi * static_cast<double>(i) / n));
+    EXPECT_NEAR(combine_one("das_gcf", s), combine_one("das", s), 1e-4f);
+    EXPECT_LT(combine_one("das_cf", s), 0.8f * combine_one("das", s));
 }

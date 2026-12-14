@@ -52,6 +52,13 @@ def cf(v):                       # Mallart & Fink 1994: |sum|^2 / (N sum |.|^2)
     return v.sum() * (v.sum() ** 2 / (n * (v ** 2).sum()) if (v ** 2).sum() > 0 else 0)
 
 
+def gcf(v, m0=1):                 # Li & Li 2003: aperture-spectrum energy at |k| <= M0 / total
+    P = np.fft.fft(v)
+    k = np.fft.fftfreq(len(v), 1.0 / len(v))
+    total = np.sum(np.abs(P) ** 2)
+    return v.sum() * (np.sum(np.abs(P[np.abs(k) <= m0]) ** 2) / total if total > 0 else 0.0)
+
+
 def scf(v, p=1.0):               # Camacho et al. 2009: |1 - sqrt(1 - mean(b)^2)|^p, b = sign
     b = np.where(v >= 0, 1.0, -1.0).mean()
     return v.sum() * abs(1 - np.sqrt(max(0.0, 1 - b * b))) ** p
@@ -138,7 +145,7 @@ def bandpass_2f0(img, dz, f0, c):  # F-DMAS: Gaussian band-pass at 2 f0 along de
     return np.real(np.fft.ifft(np.fft.fft(img, n, axis=1) * h, axis=1))[:, :img.shape[1]]
 
 
-METHODS = ["das", "das_cf", "das_scf", "das_snrd", "pdas", "pdas3", "dmas", "fdmas", "mv", "eigmv", "slsc"]
+METHODS = ["das", "das_cf", "das_gcf", "das_scf", "das_snrd", "pdas", "pdas3", "dmas", "fdmas", "mv", "eigmv", "slsc"]
 
 
 def numpy_image(method, s, w, d, dz):
@@ -153,7 +160,7 @@ def numpy_image(method, s, w, d, dz):
                 out[ix, iz] = mv(s[ix, iz, act], gamma=0.5 if method == "eigmv" else None)
                 continue
             v = (w[ix, iz] * s[ix, iz])[act]
-            f = {"das": das, "das_cf": cf, "das_scf": scf, "das_snrd": snrd, "pdas": lambda u: pdas(u, 2.0),
+            f = {"das": das, "das_cf": cf, "das_gcf": gcf, "das_scf": scf, "das_snrd": snrd, "pdas": lambda u: pdas(u, 2.0),
                  "pdas3": lambda u: pdas(u, 3.0), "dmas": dmas, "fdmas": dmas}[method]
             out[ix, iz] = f(v)
     if method == "fdmas":

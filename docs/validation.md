@@ -60,6 +60,7 @@ each combiner as written in its paper, and runs on the C++ image grid around eve
 |---|---|---|---|
 | DAS | 0.861 mm | 0.861 mm | −76 dB |
 | DAS+CF | 0.693 | 0.693 | −60 dB |
+| DAS+GCF | 0.840 | 0.840 | −65 dB |
 | DAS+SCF | 0.501 | 0.502 | −48 dB |
 | DAS+SNRD | 0.713 | 0.713 | −56 dB |
 | p-DAS (p=2) | 0.652 | 0.653 | −56 dB |
@@ -99,6 +100,7 @@ README are not artefacts of the C++ implementation.
 | Method | Definition implemented | Source |
 |---|---|---|
 | CF | \|Σv\|² / (N Σv²) × DAS | Prakash eq. 15 |
+| GCF | Σ_{\|k\|≤M0} \|P(k)\|² / (N Σv²) × DAS, P = DFT across the active aperture, M0 = 1 | Li & Li 2003 |
 | SCF | \|1 − √(1 − b̄²)\|^p × DAS, b = sign of the channel, p = 1 | Prakash eq. 19 |
 | SNRD | CF / (CF + η(1 − CF)), η from tanh of Ps/Pn | Wang & Li 2014; Prakash eqs. 17–18 |
 | p-DAS | (Σ sign·\|v\|^(1/p))^p with sign restored | Prakash eq. 7 |
@@ -126,6 +128,7 @@ Deliberate deviations from the papers:
 | SLSC CNR on a 3 mm lesion | Lediju 2011, phantom: 1.6 → 6.0–6.9 (×4) | 3.0 → 10.1 (×3.3), anechoic Field II cyst | Yes |
 | SLSC under channel noise | Lediju 2011: B-mode CNR unchanged, SLSC CNR 1.2 → 2.2 with noise 10 dB below the signal | SLSC keeps gCNR 1.00 to 0 dB SNR, DAS falls to 0.84 | Yes |
 | SLSC on point targets | Lediju 2011: points "largely absent", low conspicuity | Point FWHM 2.3× DAS, SBR lower than DAS | Yes (same mechanism: coherence is amplitude-independent) |
+| GCF cyst CNR | Li & Li 2003, M0 = 1–2: CNR +16 to +41 % (simulation and phantom, with and without phase aberration; conference version, IUS 2002) | 3.04 → 3.59 (+18 %), contrast −27.3 → −36.7 dB | Yes (same range; no aberration here) |
 | MV main lobe | Synnevåg 2007: much narrower than DAS; speckle needs temporal averaging | 0.86 → 0.22 mm; gCNR 0.76 without averaging | Yes (qualitative; their numbers not re-checked here) |
 
 ### Prakash et al. 2024 (photoacoustic, in-vitro tubes, Table 2 star ratings)
