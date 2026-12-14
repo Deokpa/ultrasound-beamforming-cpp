@@ -54,6 +54,7 @@ each combiner as written in its paper, and runs on the C++ image grid around eve
 * The DMAS double sum is computed explicitly over i < j, while C++ uses the O(N) identity.
 * SLSC correlations are computed per lag with plain loops.
 * MV uses `numpy.linalg.solve`, while C++ uses its own Cholesky solver.
+* EIGMV uses `numpy.linalg.eigh` (LAPACK), while C++ uses its own Householder + implicit-QR eigensolver.
 
 | Method | Lateral FWHM, C++ | Lateral FWHM, NumPy | Largest image difference near the targets |
 |---|---|---|---|
@@ -65,7 +66,8 @@ each combiner as written in its paper, and runs on the C++ image grid around eve
 | p-DAS (p=3) | 0.591 | 0.591 | −52 dB |
 | DMAS | 0.735 | 0.733 | −20 dB (edge of window; median −51 to −73 dB) |
 | F-DMAS | 0.664 | 0.664 | −84 dB |
-| MV | 0.222 | 0.225 | −20 dB (isolated pixels; median −82 to −93 dB) |
+| MV | 0.222 | 0.225 | −20 dB (isolated pixels; median −86 dB, 99th percentile −39 dB) |
+| EIGMV | 0.223 | 0.226 | −20 dB (isolated pixels; median −90 dB, 99th percentile −41 dB) |
 | SLSC | 1.956 | 1.956 | −132 dB |
 
 The image difference is the largest |NumPy − C++| within ±0.5 mm of each target, both images
@@ -80,6 +82,14 @@ normalised to their local peak.
   solution. Excluding weights below 1e-4 brings the worst pixel from −29 to −33 dB. The rest is
   float32 (C++) vs float64 (NumPy) on an ill-conditioned covariance. Resolution is not affected
   (0.222 vs 0.225 mm).
+* **EIGMV:** the differences match MV's. The worst pixels are the same, and only 0.9 % of
+  pixels (MV 1.1 %) differ by more than −40 dB. EIGMV can also differ where an eigenvalue lies near
+  the threshold γ·λmax: there, float32 (C++ delayed samples) vs float64 can change the subspace size. Near the targets,
+  2.9 % of pixels have an eigenvalue within 1 % of the threshold. The signal subspace kept with
+  γ = 0.5 is small: 1 eigenvector in 37 % of the pixels, 2 in 48 %, 3–4 in 14 %, 5 or more in 1 %.
+  EIGMV therefore projects the MV weights onto one or two dominant directions. This is consistent
+  with its speckle being closer to DAS (gCNR 0.94 vs MV 0.76) while the main lobe stays as narrow
+  as MV's.
 
 Conclusion: every method computes its published definition. The resolution numbers in the
 README are not artefacts of the C++ implementation.
@@ -198,7 +208,6 @@ Findings:
 | Two-point resolution at other depths, with noise, and with incoherent (random-phase) targets | Planned | Nothing: `usbf sparrow --z` and the noise generator exist |
 | Photoacoustic mode on Prakash's geometry (L7-4, 27.5 mm, k-Wave) | Planned | k-Wave run on a PC with MATLAB |
 | f-number and speed-of-sound ablation (Perrot 2021) | Done, [ablation.md](ablation.md): best c = simulated 1540 m/s for DAS, CF and MV; f-number optimum depends on the method | – |
-| EIGMV in the independent check | Not included (slow in pure NumPy) | – |
 
 ## References
 
