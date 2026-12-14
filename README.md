@@ -52,7 +52,7 @@ apodization → 57.5 dB SQNR. Details: [docs/fixed_point.md](docs/fixed_point.md
 ## Validation
 
 Every combiner was re-implemented independently in NumPy from its paper's equations: lateral
-FWHM agrees with the C++ images to within 0.003 mm for all 10 methods. DAS matches first-principles
+FWHM agrees with the C++ images to within 0.003 mm for all 11 combiners (EIGMV included). DAS matches first-principles
 predictions: axial FWHM 0.223 mm vs a raw pulse width of 0.226 mm, and lateral 0.86 mm vs
 0.93 mm from the effective aperture. The relative effects agree with Matrone 2015 (F-DMAS),
 Lediju 2011 (SLSC) and the SBR and noise rankings of Prakash 2024.

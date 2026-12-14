@@ -82,7 +82,9 @@ def dmas(v):                     # Matrone et al. 2015: sum_{i<j} sign(s_i s_j) 
     return tot
 
 
-def mv(x, frac=0.5, delta=0.01):  # Synnevag et al. 2007: subarray averaging + diagonal loading
+def mv(x, frac=0.5, delta=0.01, gamma=None):
+    """Synnevag et al. 2007: subarray averaging + diagonal loading. With gamma, EIGMV (Asl &
+    Mahloojifar 2010, eq. 10): project w onto the eigenvectors of R with lambda >= gamma lambda_max."""
     m = len(x)
     if m < 4:
         return x.mean()
@@ -96,6 +98,10 @@ def mv(x, frac=0.5, delta=0.01):  # Synnevag et al. 2007: subarray averaging + d
     a = np.ones(L)
     ri = np.linalg.solve(R, a)
     wv = ri / (a @ ri)
+    if gamma is not None:
+        lam, E = np.linalg.eigh(R)          # ascending eigenvalues, orthonormal eigenvectors
+        Es = E[:, lam >= gamma * lam[-1]]   # signal subspace
+        wv = Es @ (Es.T @ wv)
     return wv @ sub.mean(axis=0)
 
 
@@ -132,7 +138,7 @@ def bandpass_2f0(img, dz, f0, c):  # F-DMAS: Gaussian band-pass at 2 f0 along de
     return np.real(np.fft.ifft(np.fft.fft(img, n, axis=1) * h, axis=1))[:, :img.shape[1]]
 
 
-METHODS = ["das", "das_cf", "das_scf", "das_snrd", "pdas", "pdas3", "dmas", "fdmas", "mv", "slsc"]
+METHODS = ["das", "das_cf", "das_scf", "das_snrd", "pdas", "pdas3", "dmas", "fdmas", "mv", "eigmv", "slsc"]
 
 
 def numpy_image(method, s, w, d, dz):
@@ -143,8 +149,8 @@ def numpy_image(method, s, w, d, dz):
     for ix in range(nx):
         for iz in range(nz):
             act = w[ix, iz] > 0
-            if method == "mv":
-                out[ix, iz] = mv(s[ix, iz, act])
+            if method in ("mv", "eigmv"):
+                out[ix, iz] = mv(s[ix, iz, act], gamma=0.5 if method == "eigmv" else None)
                 continue
             v = (w[ix, iz] * s[ix, iz])[act]
             f = {"das": das, "das_cf": cf, "das_scf": scf, "das_snrd": snrd, "pdas": lambda u: pdas(u, 2.0),
