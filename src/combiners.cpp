@@ -83,6 +83,45 @@ private:
     int m0_;
 };
 
+// DAS weighted by the phase coherence factor (J. Camacho, M. Parrilla, C. Fritsch, "Phase coherence
+// imaging," IEEE TUFFC 56(5), 958-974, 2009, doi:10.1109/TUFFC.2009.1128). From the instantaneous
+// phase phi_n = atan2(Q_n, I_n) of each delayed channel (I + jQ = analytic signal, see
+// with_quadrature()) and the auxiliary phase phi_n^a = phi_n -+ pi (shifted by pi towards 0), which moves the
+// +-pi wrap to 0:
+//   s_f = min(std(phi), std(phi^a)),   PCF = max(0, 1 - gamma s_f / sigma_0),   sigma_0 = pi / sqrt(3)
+// sigma_0 is the standard deviation of a phase uniform on (-pi, pi], i.e. of fully incoherent
+// channels. gamma = 1. The pixel is PCF x DAS (DAS over the in-phase samples, apodized). The
+// sign coherence factor below is the 1-bit version of the same idea. No moving-maximum/average
+// smoothing of the factor is applied (as for CF and SCF here).
+class DasPcf final : public Combiner {
+public:
+    explicit DasPcf(double gamma) : gamma_(gamma) {}
+    std::string name() const override { return "das_pcf"; }
+    bool needs_quadrature() const override { return true; }
+    float combine(const PixelChannels& px) const override {
+        double sum = 0.0, m1 = 0.0, m2 = 0.0, a1 = 0.0, a2 = 0.0;
+        std::size_t n = 0;
+        for (std::size_t e = 0; e + 1 < px.s.size(); e += 2) {
+            if (px.w[e] <= 0.0f) continue;
+            const double i = px.s[e], q = px.s[e + 1];
+            sum += px.w[e] * i;
+            const double phi = std::atan2(q, i);
+            const double pha = phi >= 0.0 ? phi - std::numbers::pi : phi + std::numbers::pi;
+            m1 += phi; m2 += phi * phi; a1 += pha; a2 += pha * pha;
+            ++n;
+        }
+        if (n == 0) return 0.0f;
+        const double nn = static_cast<double>(n);
+        const double sd = std::sqrt(std::max(0.0, m2 / nn - (m1 / nn) * (m1 / nn)));
+        const double sda = std::sqrt(std::max(0.0, a2 / nn - (a1 / nn) * (a1 / nn)));
+        const double sigma0 = std::numbers::pi / std::sqrt(3.0);
+        const double pcf = std::max(0.0, 1.0 - gamma_ * std::min(sd, sda) / sigma0);
+        return static_cast<float>(sum * pcf);
+    }
+private:
+    double gamma_;
+};
+
 // DAS weighted by the sign coherence factor (eq. 19), sensitivity p.
 class DasScf final : public Combiner {
 public:
@@ -361,6 +400,7 @@ std::unique_ptr<Combiner> make_combiner(const std::string& name) {
     if (name == "das") return std::make_unique<Das>();
     if (name == "das_cf") return std::make_unique<DasCf>();
     if (name == "das_gcf") return std::make_unique<DasGcf>(1);
+    if (name == "das_pcf") return std::make_unique<DasPcf>(1.0);
     if (name == "das_scf") return std::make_unique<DasScf>(1.0);
     if (name == "das_snrd") return std::make_unique<DasSnrd>(std::numbers::pi, 0.5);
     if (name == "pdas") return std::make_unique<PDas>(2.0);
@@ -374,7 +414,7 @@ std::unique_ptr<Combiner> make_combiner(const std::string& name) {
 }
 
 std::vector<std::string> available_methods() {
-    return {"das", "das_cf", "das_gcf", "das_scf", "das_snrd", "pdas", "pdas3", "dmas", "fdmas", "mv", "eigmv", "slsc"};
+    return {"das", "das_cf", "das_gcf", "das_pcf", "das_scf", "das_snrd", "pdas", "pdas3", "dmas", "fdmas", "mv", "eigmv", "slsc"};
 }
 
 } // namespace usbf

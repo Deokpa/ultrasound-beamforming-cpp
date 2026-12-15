@@ -29,6 +29,7 @@ plane-wave compounding, f-number-limited receive aperture and explicit speed-of-
 | ✅ | DAS (plane-wave compounding, Hann apodization, dynamic f-number) | 5 |
 | ✅ | DAS + coherence factor (CF) | 15 |
 | ✅ | DAS + generalized coherence factor (GCF, M0 = 1; Li & Li 2003, not in Prakash) | – |
+| ✅ | DAS + phase coherence factor (PCF, γ = 1; Camacho 2009, delayed analytic channels) | – |
 | ✅ | DAS + sign coherence factor (SCF) | 19 |
 | ✅ | DAS + SNR-dependent coherence factor (SNRD) | 17 |
 | ✅ | pDAS (p = 2, 3) | 7 |
@@ -104,18 +105,19 @@ Full numbers: [docs/benchmarks.md](docs/benchmarks.md).
 <!-- results-table:begin -->
 | Method | Lateral FWHM [mm] | Axial FWHM [mm] | SBR | CNR | gCNR | Time [s] |
 |---|---|---|---|---|---|---|
-| DAS | 0.861 | 0.236 | 105.6 | 3.04 | 0.96 | 0.28 |
+| DAS | 0.861 | 0.236 | 105.6 | 3.04 | 0.96 | 0.25 |
 | DAS+CF | 0.693 | 0.236 | 857.5 | 3.05 | 0.96 | 0.28 |
-| DAS+GCF | 0.840 | 0.235 | 640.2 | 3.59 | 0.98 | 0.43 |
-| DAS+SCF | 0.501 | 0.213 | 400.1 | 1.97 | 0.88 | 0.32 |
-| DAS+SNRD | 0.713 | 0.237 | 768.5 | 2.62 | 0.94 | 0.31 |
-| pDAS (p=2) | 0.652 | 0.238 | 501.0 | 3.21 | 0.97 | 0.56 |
-| pDAS (p=3) | 0.591 | 0.237 | 646.7 | 1.86 | 0.90 | 0.56 |
-| DMAS | 0.735 | 0.084 | 35.0 | 1.16 | 0.62 | 0.30 |
-| F-DMAS | 0.664 | 0.227 | 358.7 | 2.88 | 0.96 | 0.35 |
-| MV | 0.222 | 0.135 | 40.0 | 1.61 | 0.76 | 2.04 |
-| EIGMV | 0.223 | 0.141 | 126.2 | 2.85 | 0.94 | 38.98 |
-| SLSC | 1.950 | 1.786 | 72.3 | 10.11 | 1.00 | 0.93 |
+| DAS+GCF | 0.840 | 0.235 | 640.2 | 3.59 | 0.98 | 0.44 |
+| DAS+PCF | 0.479 | 0.231 | 652.5 | 2.98 | 0.96 | 0.95 |
+| DAS+SCF | 0.501 | 0.213 | 400.1 | 1.97 | 0.88 | 0.31 |
+| DAS+SNRD | 0.713 | 0.237 | 768.5 | 2.62 | 0.94 | 0.30 |
+| pDAS (p=2) | 0.652 | 0.238 | 501.0 | 3.21 | 0.97 | 0.46 |
+| pDAS (p=3) | 0.591 | 0.237 | 646.7 | 1.86 | 0.90 | 0.44 |
+| DMAS | 0.735 | 0.084 | 35.0 | 1.16 | 0.62 | 0.28 |
+| F-DMAS | 0.664 | 0.227 | 358.7 | 2.88 | 0.96 | 0.32 |
+| MV | 0.222 | 0.135 | 40.0 | 1.61 | 0.76 | 1.74 |
+| EIGMV | 0.223 | 0.141 | 126.2 | 2.85 | 0.94 | 39.70 |
+| SLSC | 1.950 | 1.786 | 72.3 | 10.11 | 1.00 | 0.88 |
 <!-- results-table:end -->
 
 ![Point targets](docs/results/fieldii_points.png)
@@ -128,8 +130,8 @@ Observations so far:
   speckle, so CNR/gCNR drop below DAS, while CF, pDAS (p=2) and F-DMAS keep gCNR ≈ 0.96.
 * The adaptive MV beamformer narrows the main lobe 3.9× (0.86 → 0.22 mm) but, without temporal
   averaging, raises the background and loses cyst contrast (gCNR 0.76). Projecting its weights on
-  the signal subspace (EIGMV) keeps the resolution and restores gCNR to 0.94, at ~140× the cost of
-  DAS with the v3 kernel (39.0 s vs 0.28 s in the run behind the table). Details: [docs/adaptive.md](docs/adaptive.md).
+  the signal subspace (EIGMV) keeps the resolution and restores gCNR to 0.94, at ~160× the cost of
+  DAS with the v3 kernel (39.7 s vs 0.25 s in the run behind the table). Details: [docs/adaptive.md](docs/adaptive.md).
 * SLSC images coherence instead of amplitude: cysts become black (CNR 10.1 vs 3.0 for DAS,
   gCNR 1.00) and channel noise is suppressed (synthetic cyst at 0 dB channel SNR: gCNR 0.75 vs
   0.50), but a point target is 2.3× wider because every echo of a single scatterer is coherent.
@@ -143,6 +145,11 @@ Observations so far:
   It gives the best cyst CNR of the amplitude-domain methods (3.59 vs 3.04 for DAS and 3.05 for
   CF; gCNR 0.98, contrast −36.7 dB) with DAS-like main-lobe width (0.84 mm), and the same noise
   tolerance as CF (gCNR < 0.5 at −10.8 dB). Details: [docs/gcf.md](docs/gcf.md).
+* The phase coherence factor (PCF) uses only the phases of the delayed analytic channels (a
+  Hilbert-transformed copy of every channel goes through the same delay engine). It gives the
+  narrowest main lobe of the coherence factors (0.48 mm, SCF 0.50, CF 0.69) and keeps the DAS cyst
+  CNR (2.98) and gCNR (0.96), where its 1-bit version SCF drops to CNR 1.97. It costs 3.8× DAS.
+  Details: [docs/pcf.md](docs/pcf.md).
 * Unfiltered DMAS is kept on purpose: its baseband (DC) term smears every target axially, which is
   why the band-pass of F-DMAS around 2 f0 is required in pulse-echo ultrasound.
 
@@ -291,6 +298,9 @@ code (`src/combiners.cpp`) refer to Table 1 / Section 2.3 of [1].
 17. P.-C. Li, M.-L. Li, "Adaptive imaging using the generalized coherence factor," *IEEE Trans.
    Ultrason. Ferroelectr. Freq. Control* 50(2), 128–141 (2003).
    [doi:10.1109/TUFFC.2003.1182117](https://doi.org/10.1109/TUFFC.2003.1182117) — GCF.
+18. J. Camacho, M. Parrilla, C. Fritsch, "Phase coherence imaging," *IEEE Trans. Ultrason.
+   Ferroelectr. Freq. Control* 56(5), 958–974 (2009).
+   [doi:10.1109/TUFFC.2009.1128](https://doi.org/10.1109/TUFFC.2009.1128) — PCF (and SCF).
 
 The papers are cited, not redistributed: no PDF, figure or text from them is included in this
 repository. All figures here are produced by this code.

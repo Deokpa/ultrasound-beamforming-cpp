@@ -18,13 +18,17 @@ from scipy.signal import hilbert
 from das_check import fwhm, load
 
 
-def channel_cube(d, xs, zs, fnum=1.5):
-    """Delayed, transmit-compounded channel samples s[x, z, e] and Hann receive weights w[x, z, e]."""
+def channel_cube(d, xs, zs, fnum=1.5, quadrature=False):
+    """Delayed, transmit-compounded channel samples s[x, z, e] and Hann receive weights w[x, z, e].
+    With quadrature=True, s is complex: the delayed analytic signal (Hilbert transform per raw
+    channel along time, then the same delays), used by the phase coherence factor."""
     rf, ex, c, fs = d["rf"].astype(np.float64), d["elem_x"], d["c"], d["fs"]
+    if quadrature:
+        rf = hilbert(rf, axis=2)
     L = ex[-1] - ex[0]
     X, Z = np.meshgrid(xs, zs, indexing="ij")
-    s = np.zeros(X.shape + (len(ex),))
-    w = np.zeros_like(s)
+    s = np.zeros(X.shape + (len(ex),), complex if quadrature else float)
+    w = np.zeros(X.shape + (len(ex),))
     half = np.maximum(Z / (2 * fnum), d["pitch"])
     for e, xe in enumerate(ex):
         u = (xe - X) / half
@@ -57,6 +61,13 @@ def gcf(v, m0=1):                 # Li & Li 2003: aperture-spectrum energy at |k
     k = np.fft.fftfreq(len(v), 1.0 / len(v))
     total = np.sum(np.abs(P) ** 2)
     return v.sum() * (np.sum(np.abs(P[np.abs(k) <= m0]) ** 2) / total if total > 0 else 0.0)
+
+
+def pcf(a, w, gamma=1.0):          # Camacho et al. 2009: phase spread of the delayed analytic channels
+    phi = np.angle(a)
+    pha = np.where(phi >= 0, phi - np.pi, phi + np.pi)
+    sf = min(phi.std(), pha.std())
+    return (w * a.real).sum() * max(0.0, 1 - gamma * sf / (np.pi / np.sqrt(3)))
 
 
 def scf(v, p=1.0):               # Camacho et al. 2009: |1 - sqrt(1 - mean(b)^2)|^p, b = sign
@@ -145,10 +156,12 @@ def bandpass_2f0(img, dz, f0, c):  # F-DMAS: Gaussian band-pass at 2 f0 along de
     return np.real(np.fft.ifft(np.fft.fft(img, n, axis=1) * h, axis=1))[:, :img.shape[1]]
 
 
-METHODS = ["das", "das_cf", "das_gcf", "das_scf", "das_snrd", "pdas", "pdas3", "dmas", "fdmas", "mv", "eigmv", "slsc"]
+METHODS = ["das", "das_cf", "das_gcf", "das_pcf", "das_scf", "das_snrd", "pdas", "pdas3", "dmas", "fdmas", "mv", "eigmv", "slsc"]
 
 
 def numpy_image(method, s, w, d, dz):
+    if method != "das_pcf":
+        s = s.real  # every other method uses the delayed RF only
     nx, nz, _ = s.shape
     if method == "slsc":
         return slsc_image(s, w)
@@ -156,6 +169,9 @@ def numpy_image(method, s, w, d, dz):
     for ix in range(nx):
         for iz in range(nz):
             act = w[ix, iz] > 0
+            if method == "das_pcf":
+                out[ix, iz] = pcf(s[ix, iz, act], w[ix, iz, act])
+                continue
             if method in ("mv", "eigmv"):
                 out[ix, iz] = mv(s[ix, iz, act], gamma=0.5 if method == "eigmv" else None)
                 continue
@@ -185,7 +201,7 @@ def main():
     for x0, z0 in zip(d["px"], d["pz"]):
         mx = np.nonzero(np.abs(gx - x0) <= 1.5e-3)[0]
         mz = np.nonzero(np.abs(gz - z0) <= 1.2e-3)[0]
-        cubes.append((mx, mz, *channel_cube(d, gx[mx], gz[mz])))
+        cubes.append((mx, mz, *channel_cube(d, gx[mx], gz[mz], quadrature=True)))
     for m in a.methods.split(","):
         cpp_env = img[m + "/env"][()]
         lat_np, lat_cpp, diff = [], [], []

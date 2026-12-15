@@ -29,6 +29,8 @@ float apod_weight(Apodization a, double u /* in [-1, 1] */) {
 } // namespace
 
 Image beamform_reference(const Acquisition& acq, const Grid& grid, const Combiner& comb, const BeamformParams& p) {
+    if (comb.needs_quadrature() && !acq.iq_interleaved)
+        return beamform_reference(with_quadrature(acq), grid, comb, p);
     acq.validate();
     const double c = p.c > 0 ? p.c : acq.c;
     const std::size_t ne = acq.n_elem;

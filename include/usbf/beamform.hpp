@@ -81,7 +81,17 @@ public:
     // true when the output is already a (non-negative) amplitude image rather than RF, e.g. a
     // coherence image: detection must not apply the Hilbert envelope.
     virtual bool output_is_amplitude() const { return false; }
+    // true when combine() needs the quadrature (Hilbert-transformed) channel next to each channel,
+    // e.g. to read the instantaneous phase. beamform() then runs on with_quadrature(acq), so in
+    // PixelChannels element 2k is the in-phase sample of channel k and 2k+1 its quadrature.
+    virtual bool needs_quadrature() const { return false; }
 };
+
+// Copy of `acq` with 2N elements: element 2k = channel k, element 2k+1 = its Hilbert transform
+// along time, at the same position. Delaying both with the same time of flight gives the delayed
+// analytic signal I + jQ of every channel, so the unchanged delay engines can serve phase-based
+// combiners. Costs twice the work of the plain acquisition.
+Acquisition with_quadrature(const Acquisition& acq);
 
 // Detection after beamforming: envelope of the RF, or the clipped amplitude for combiners whose
 // output is not RF.
@@ -95,7 +105,7 @@ Image beamform(const Acquisition& acq, const Grid& grid, const Combiner& comb, c
 Image beamform_reference(const Acquisition& acq, const Grid& grid, const Combiner& comb,
                          const BeamformParams& p = {});
 
-// Factory: "das", "das_cf", "das_gcf", "das_scf", "das_snrd", "pdas", "pdas3", "dmas", "fdmas", "mv", "eigmv",
+// Factory: "das", "das_cf", "das_gcf", "das_pcf", "das_scf", "das_snrd", "pdas", "pdas3", "dmas", "fdmas", "mv", "eigmv",
 // "slsc" (see available_methods()).
 std::unique_ptr<Combiner> make_combiner(const std::string& name);
 std::vector<std::string> available_methods();
