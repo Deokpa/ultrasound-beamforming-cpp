@@ -359,6 +359,7 @@ Acquisition with_quadrature(const Acquisition& acq) {
 
 Image beamform(const Acquisition& acq, const Grid& grid, const Combiner& comb, const BeamformParams& p) {
     if (comb.needs_quadrature() && !acq.iq_interleaved) return beamform(with_quadrature(acq), grid, comb, p);
+    if (comb.needs_transmits()) return beamform_per_transmit(acq, grid, comb, p);
     // Axial-kernel combiners need the tiled engine (the per-pixel kernels see one depth at a time).
     Kernel k = p.kernel;
     if (comb.axial_halfwidth() > 0 && (k == Kernel::V0Reference || k == Kernel::V1Tables)) k = Kernel::V3Simd;

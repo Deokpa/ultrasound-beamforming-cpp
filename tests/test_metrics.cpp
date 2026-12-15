@@ -50,6 +50,23 @@ TEST(Contrast, CnrAndGcnr) {
     EXPECT_LT(gcnr(in, in), 0.01);            // identical distributions
 }
 
+TEST(Contrast, GcnrOfHighDynamicRangeAmplitudesIsNotABinningArtefact) {
+    // Rayleigh speckle vs a region 30 dB lower. Raising both to the 6th power (a ~180 dB range,
+    // like a strongly weighted coherence image) is monotonic, so the true gCNR does not change;
+    // with linear bins nearly all samples would fall into the lowest bin.
+    std::mt19937 rng(5);
+    std::normal_distribution<double> n(0.0, 1.0);
+    std::vector<double> in, out, in6, out6;
+    for (int i = 0; i < 20000; ++i) {
+        const double s = std::hypot(n(rng), n(rng)), c = 0.0316 * std::hypot(n(rng), n(rng));
+        out.push_back(s); in.push_back(c);
+        out6.push_back(std::pow(s, 6)); in6.push_back(std::pow(c, 6));
+    }
+    const double g = gcnr(in, out);
+    EXPECT_GT(g, 0.9);
+    EXPECT_NEAR(gcnr(in6, out6), g, 0.01);
+}
+
 TEST(Contrast, Sbr) {
     EXPECT_NEAR(sbr({4.0, 4.0}, {1.0, 3.0}), 4.0 / std::sqrt(2.0), 1e-12);
 }

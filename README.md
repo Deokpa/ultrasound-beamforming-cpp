@@ -29,6 +29,7 @@ plane-wave compounding, f-number-limited receive aperture and explicit speed-of-
 | ✅ | DAS (plane-wave compounding, Hann apodization, dynamic f-number) | 5 |
 | ✅ | DAS + coherence factor (CF) | 15 |
 | ✅ | DAS + generalized coherence factor (GCF, M0 = 1; Li & Li 2003, not in Prakash) | – |
+| ✅ | Joint coherence factor (JCF, α = 2; Khetan & Mertz 2025, transmit × receive coherence per sample) | – |
 | ✅ | DAS + phase coherence factor (PCF, γ = 1; Camacho 2009, delayed analytic channels) | – |
 | ✅ | DAS + sign coherence factor (SCF) | 19 |
 | ✅ | DAS + SNR-dependent coherence factor (SNRD) | 17 |
@@ -105,19 +106,20 @@ Full numbers: [docs/benchmarks.md](docs/benchmarks.md).
 <!-- results-table:begin -->
 | Method | Lateral FWHM [mm] | Axial FWHM [mm] | SBR | CNR | gCNR | Time [s] |
 |---|---|---|---|---|---|---|
-| DAS | 0.861 | 0.236 | 105.6 | 3.04 | 0.96 | 0.25 |
-| DAS+CF | 0.693 | 0.236 | 857.5 | 3.05 | 0.96 | 0.28 |
-| DAS+GCF | 0.840 | 0.235 | 640.2 | 3.59 | 0.98 | 0.44 |
-| DAS+PCF | 0.479 | 0.231 | 652.5 | 2.98 | 0.96 | 0.95 |
-| DAS+SCF | 0.501 | 0.213 | 400.1 | 1.97 | 0.88 | 0.31 |
-| DAS+SNRD | 0.713 | 0.237 | 768.5 | 2.62 | 0.94 | 0.30 |
-| pDAS (p=2) | 0.652 | 0.238 | 501.0 | 3.21 | 0.97 | 0.46 |
-| pDAS (p=3) | 0.591 | 0.237 | 646.7 | 1.86 | 0.90 | 0.44 |
-| DMAS | 0.735 | 0.084 | 35.0 | 1.16 | 0.62 | 0.28 |
-| F-DMAS | 0.664 | 0.227 | 358.7 | 2.88 | 0.96 | 0.32 |
-| MV | 0.222 | 0.135 | 40.0 | 1.61 | 0.76 | 1.74 |
-| EIGMV | 0.223 | 0.141 | 126.2 | 2.85 | 0.94 | 39.70 |
-| SLSC | 1.950 | 1.786 | 72.3 | 10.11 | 1.00 | 0.88 |
+| DAS | 0.861 | 0.236 | 105.6 | 3.04 | 0.96 | 0.31 |
+| DAS+CF | 0.693 | 0.236 | 857.5 | 3.05 | 0.96 | 0.30 |
+| DAS+GCF | 0.840 | 0.235 | 640.2 | 3.59 | 0.98 | 0.40 |
+| DAS+JCF | 0.493 | 0.194 | 20984.2 | 1.09 | 0.96 | 8.06 |
+| DAS+PCF | 0.479 | 0.231 | 652.5 | 2.98 | 0.96 | 1.19 |
+| DAS+SCF | 0.501 | 0.213 | 400.1 | 1.97 | 0.89 | 0.36 |
+| DAS+SNRD | 0.713 | 0.237 | 768.5 | 2.62 | 0.95 | 0.35 |
+| pDAS (p=2) | 0.652 | 0.238 | 501.0 | 3.21 | 0.97 | 0.56 |
+| pDAS (p=3) | 0.591 | 0.237 | 646.7 | 1.86 | 0.91 | 0.48 |
+| DMAS | 0.735 | 0.084 | 35.0 | 1.16 | 0.63 | 0.34 |
+| F-DMAS | 0.664 | 0.227 | 358.7 | 2.88 | 0.96 | 0.41 |
+| MV | 0.222 | 0.135 | 40.0 | 1.61 | 0.76 | 2.46 |
+| EIGMV | 0.223 | 0.141 | 126.2 | 2.85 | 0.94 | 42.75 |
+| SLSC | 1.950 | 1.786 | 72.3 | 10.11 | 1.00 | 0.98 |
 <!-- results-table:end -->
 
 ![Point targets](docs/results/fieldii_points.png)
@@ -130,15 +132,15 @@ Observations so far:
   speckle, so CNR/gCNR drop below DAS, while CF, pDAS (p=2) and F-DMAS keep gCNR ≈ 0.96.
 * The adaptive MV beamformer narrows the main lobe 3.9× (0.86 → 0.22 mm) but, without temporal
   averaging, raises the background and loses cyst contrast (gCNR 0.76). Projecting its weights on
-  the signal subspace (EIGMV) keeps the resolution and restores gCNR to 0.94, at ~160× the cost of
-  DAS with the v3 kernel (39.7 s vs 0.25 s in the run behind the table). Details: [docs/adaptive.md](docs/adaptive.md).
+  the signal subspace (EIGMV) keeps the resolution and restores gCNR to 0.94, at ~140× the cost of
+  DAS with the v3 kernel (42.8 s vs 0.31 s in the run behind the table). Details: [docs/adaptive.md](docs/adaptive.md).
 * SLSC images coherence instead of amplitude: cysts become black (CNR 10.1 vs 3.0 for DAS,
   gCNR 1.00) and channel noise is suppressed (synthetic cyst at 0 dB channel SNR: gCNR 0.75 vs
   0.50), but a point target is 2.3× wider because every echo of a single scatterer is coherent.
   Details: [docs/slsc.md](docs/slsc.md).
 * The SNR-dependent coherence factor (SNRD) softens CF where the channels are coherent: it sits
   between DAS and CF in main-lobe width (0.71 mm) and cyst contrast (−32.7 dB vs −34.3 dB for CF);
-  on this clean data it does not beat CF on gCNR (0.94 vs 0.96).
+  on this clean data it does not beat CF on gCNR (0.95 vs 0.96).
   Details: [docs/snrd.md](docs/snrd.md).
 * The generalized coherence factor (GCF, M0 = 1) counts the aperture energy at spatial
   frequencies |k| ≤ 1 as coherent, not only the DC term as CF does, so speckle is darkened less.
@@ -150,6 +152,15 @@ Observations so far:
   narrowest main lobe of the coherence factors (0.48 mm, SCF 0.50, CF 0.69) and keeps the DAS cyst
   CNR (2.98) and gCNR (0.96), where its 1-bit version SCF drops to CNR 1.97. It costs 3.8× DAS.
   Details: [docs/pcf.md](docs/pcf.md).
+* The joint coherence factor (JCF, α = 2) is the only method here that keeps the transmits apart:
+  each delayed analytic sample s_mn (transmit m, element n) is weighted by the coherence of its
+  transmit row and of its element column, which for α = 2 is exactly CF_receive × CF_transmit.
+  It gives the highest SBR (21 000 vs 106 for DAS), a narrow main lobe (0.49 mm) and the shortest
+  axial FWHM of the amplitude methods (0.19 mm), with gCNR equal to DAS (0.965 vs 0.962). Its
+  60 dB CNR (1.09) is low because the speckle background sits ~50 dB below the image maximum, so
+  most of it is clipped at the display floor (the dynamic-range effect of Rindal et al. 2019).
+  The paper reports a clear gCNR gain over DAS (75 angles over ±24°, phantom and in vivo); on this
+  clean 11-angle simulation there is none. It costs ~26× DAS (scalar per-transmit engine). Details: [docs/jcf.md](docs/jcf.md).
 * Unfiltered DMAS is kept on purpose: its baseband (DC) term smears every target axially, which is
   why the band-pass of F-DMAS around 2 f0 is required in pulse-echo ultrasound.
 
@@ -158,18 +169,20 @@ Observations so far:
 The same data with white noise added to every channel (20 → −30 dB channel SNR, 3 noise
 realisations). Channel SNR at which the cyst gCNR falls below 0.5:
 
-| DAS | DAS+CF | DAS+SNRD | F-DMAS | p-DAS (p=3) | DMAS | MV | SLSC |
-|---|---|---|---|---|---|---|---|
-| −8.9 dB | −10.8 dB | −11.1 dB | −10.8 dB | −10.5 dB | −8.1 dB | −0.2 dB | **−17.0 dB** |
+| DAS | DAS+CF | DAS+SNRD | F-DMAS | p-DAS (p=3) | DMAS | DAS+JCF | MV | SLSC |
+|---|---|---|---|---|---|---|---|---|
+| −8.9 dB | −10.9 dB | −11.1 dB | −10.8 dB | −10.6 dB | −8.2 dB | −7.5 dB | −0.3 dB | **−17.0 dB** |
 
 SLSC tolerates about 8 dB more noise than DAS because noise is spatially incoherent. MV is the
 least robust: it estimates its covariance from a single pixel, so noise goes straight into the
 weights. Coherence weighting (CF, F-DMAS) gains only 1–2 dB in gCNR but keeps the noise floor
-around point targets 20–35 dB below DAS.
+around point targets 20–35 dB below DAS. JCF has the lowest floor of all (−112 dB) yet loses the
+cyst 1.4 dB before DAS: suppressing empty regions is not the same as separating speckle from a
+noisy cyst.
 Details, figure and full tables: [docs/noise.md](docs/noise.md).
 
 Metrics: lateral/axial FWHM of point targets, SBR (mean in a 0.5 mm disc / std in a 1.5–2.5 mm
-annulus, Prakash et al. eq. 20), CNR on the log-compressed image and gCNR on the envelope for
+annulus, Prakash et al. eq. 20), CNR on the log-compressed image and gCNR on the envelope (histogram in log amplitude) for
 3 mm anechoic cysts, single-thread-pool wall time of the beamforming step.
 
 ## Build
@@ -301,6 +314,9 @@ code (`src/combiners.cpp`) refer to Table 1 / Section 2.3 of [1].
 18. J. Camacho, M. Parrilla, C. Fritsch, "Phase coherence imaging," *IEEE Trans. Ultrason.
    Ferroelectr. Freq. Control* 56(5), 958–974 (2009).
    [doi:10.1109/TUFFC.2009.1128](https://doi.org/10.1109/TUFFC.2009.1128) — PCF (and SCF).
+19. N. Khetan, J. Mertz, "Plane-wave compounding with adaptive joint coherence factor weighting,"
+   *Ultrasonics* 149, 107573 (2025); preprint arXiv:2404.12533.
+   [doi:10.48550/arXiv.2404.12533](https://doi.org/10.48550/arXiv.2404.12533) — JCF.
 
 The papers are cited, not redistributed: no PDF, figure or text from them is included in this
 repository. All figures here are produced by this code.

@@ -45,7 +45,7 @@ The pixel value is GCF × DAS.
 | Cyst CNR | 3.04 | 3.05 | **3.59** |
 | Cyst gCNR | 0.96 | 0.96 | **0.98** |
 | Cyst contrast (dB) | −27.3 | −34.3 | −36.7 |
-| Channel SNR at which gCNR < 0.5 | −8.9 dB | −10.8 dB | −10.8 dB |
+| Channel SNR at which gCNR < 0.5 | −8.9 dB | −10.9 dB | −10.8 dB |
 | Noise floor around points, clean (dB) | −70.3 | −97.1 | −94.5 |
 
 * **Contrast:** the CNR is +18 % over DAS. Li & Li report +16 % to +41 % for M0 = 1–2 in

@@ -1,0 +1,99 @@
+# Joint coherence factor (JCF)
+
+N. Khetan, J. Mertz, "Plane-wave compounding with adaptive joint coherence factor weighting,"
+*Ultrasonics* 149, 107573 (2025); preprint arXiv:2404.12533, doi:10.48550/arXiv.2404.12533.
+
+## Definition
+
+Every other coherence factor in this repository (CF, GCF, PCF, SCF, SNRD) sees the channels
+*after* the plane-wave transmits are summed. JCF keeps them apart. Let s_mn be the delayed
+analytic sample of transmit m (of M) on receive element n (of N), apodization included. Eq. 4 of
+the paper:
+
+```
+w_mn = |Σ_m' s_m'n|^α · |Σ_n' s_mn'|^α / ( (MN)^(α−1) · Σ_m' |s_m'n|^α · Σ_n' |s_mn'|^α )
+B    = (1/MN) Σ_mn w_mn s_mn,        pixel value |B|
+```
+
+* The first factor measures how coherent element n is **across transmits** (its column of the
+  M × N matrix); the second how coherent transmit m is **across elements** (its row).
+* For α = 2 the weight is exactly CF_transmit(n) × CF_receive(m), the Mallart–Fink coherence
+  factor along each direction. The unit test `Jcf.AlphaTwoIsTheProductOfTransmitAndReceive
+  CoherenceFactors` checks the C++ code against that closed form.
+* α = 0 gives |DAS|/MN. For α ≥ 1 every weight lies in [0, 1] (power-mean inequality).
+* The weight factorises as a_m · b_n, so B costs O(MN) per pixel, not O(M²N²).
+* α = 2 here, the value of the paper's example images. The paper omits receive apodization "for
+  brevity"; here the same Hann f# 1.5 aperture as every other method is used, so that only the
+  weighting differs.
+
+## Implementation
+
+* `Combiner::needs_transmits()` makes `beamform()` call `beamform_per_transmit()`. This is a scalar
+  engine with the delays and interpolation of the v0 reference, but it keeps an n_tx × n_elem
+  matrix per pixel and passes it to `combine_transmits()`.
+* JCF also sets `needs_quadrature()`, so the matrix holds I and Q of every channel, from the same
+  `with_quadrature()` path as PCF.
+* A test combiner that just sums the in-phase samples of that matrix reproduces the v0 DAS image
+  to 1e-5 (`Jcf.PerTransmitPathMatchesTheReferenceDelays`), which checks the new engine's delays.
+* There is no tiled or SIMD version: 8.1 s against 0.31 s for DAS in the run behind the README
+  table (~26×). The paper reports 3–4× DAS on its system. That ratio is plausible for a GPU or a
+  vectorised implementation; here DAS is the AVX2 kernel and JCF a scalar loop over
+  11 × 2 × ~60 samples per pixel.
+
+## Checks
+
+* **Unit tests:** the closed form for α = 2 on a random complex matrix; |B| = amplitude for a
+  fully coherent matrix; |B| < 0.005 for random phases (|DAS|/MN is ~0.047 there); the per-transmit
+  engine against v0 DAS; the point target focused within λ/4 (`AllMethods`).
+* **Independent NumPy implementation** (`scripts/validate/methods_check.py`): the channel cube
+  keeps its transmit axis and eq. 4 is written with NumPy row and column sums. Lateral FWHM
+  0.493 mm in both; largest difference near the wires −136 dB (no Hilbert step after
+  beamforming, so only float32 rounding remains).
+
+## Results (Field II, 11 plane waves −10° … 10°, f# 1.5)
+
+| | DAS | DAS+CF | JCF α = 0.5 | JCF α = 1 | JCF α = 2 |
+|---|---|---|---|---|---|
+| Lateral FWHM (mm) | 0.861 | 0.693 | 0.703 | 0.606 | **0.493** |
+| Axial FWHM (mm) | 0.236 | 0.236 | 0.214 | 0.204 | **0.194** |
+| SBR | 106 | 858 | 256 | 873 | **20 984** |
+| Cyst gCNR | 0.962 | 0.962 | 0.968 | 0.968 | 0.965 |
+| Cyst contrast, no display floor (dB) | −27.5 | −40.6 | −33.9 | −40.9 | **−55.8** |
+| Speckle median below image maximum (dB) | 14.6 | 22.3 | 24.3 | 32.5 | 50.1 |
+| Cyst CNR on the 60 dB image | 3.04 | 3.05 | 3.37 | 2.64 | 1.09 |
+
+α = 0.5 and 1 were run by changing the factory value; only α = 2 is registered (`das_jcf`).
+Contrast without a floor and the speckle median come from the envelope directly; the README
+table's contrast and CNR use the 60 dB log-compressed image.
+
+* **Resolution and side lobes:** JCF at α = 2 gives the highest SBR of all methods here (200×
+  DAS, 24× CF) and the shortest axial FWHM of the amplitude methods. Weighting by the transmit
+  coherence acts along depth as well: off-axis and off-depth echoes do not line up across angles.
+  The paper reports peak widths "similar" to DAS; here they are narrower. Its widths were read
+  from contrast-matched display images, not from FWHM, so the two are not directly comparable.
+* **Contrast:** the weights push speckle down as well as clutter: the speckle median sits 50 dB
+  below the image maximum. On a 60 dB display most of the background is clipped at the floor,
+  so CNR on that image collapses (1.09) while gCNR, which ignores any monotonic grey-level
+  mapping, is unchanged (0.965). This is the dynamic-range effect of Rindal et al. 2019. The paper
+  avoids it by matching display gamma to DAS before comparing.
+* **gCNR:** the paper reports a clear gCNR gain over DAS and over other coherence weights, on a
+  phantom and in vivo, with 45–75 angles over ±10–24°. On this clean simulation (11 angles over
+  ±10°, no aberration, anechoic cysts where DAS already reaches 0.96) there is essentially none
+  (+0.003 to +0.006). Whether the gain appears with clutter, aberration or more angles is an open
+  item in [validation.md](validation.md).
+* **Noise:** the noise floor around point targets is the lowest of all methods (−112 dB clean
+  and −74 dB at −10 dB channel SNR; DAS −70 and −39 dB), but the cyst gCNR falls
+  below 0.5 at −7.5 dB channel SNR, 1.4 dB earlier than DAS (−8.9 dB) and 3.4 dB earlier than CF
+  (−10.9 dB). Suppressing empty regions and separating speckle from a noisy cyst are different
+  things: JCF does the first very well and the second worse than DAS here. Details:
+  [noise.md](noise.md).
+
+## gCNR estimator fix found on the way
+
+The first JCF run reported gCNR 0.72. The histogram used 256 linear bins between the smallest
+and largest envelope value. JCF images span ~100 dB, so almost every speckle and cyst sample fell
+into the lowest bin and the overlap was grossly overestimated. gCNR is invariant to monotonic
+transforms, so `gcnr()` now bins non-negative data in log amplitude (test
+`Contrast.GcnrOfHighDynamicRangeAmplitudesIsNotABinningArtefact`). For the other methods the
+change is at most +0.014 (SCF 0.879 → 0.893); for JCF it is 0.72 → 0.965. The README table and
+the noise sweep were regenerated with it.

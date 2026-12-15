@@ -19,15 +19,18 @@ from das_check import fwhm, load
 
 
 def channel_cube(d, xs, zs, fnum=1.5, quadrature=False):
-    """Delayed, transmit-compounded channel samples s[x, z, e] and Hann receive weights w[x, z, e].
-    With quadrature=True, s is complex: the delayed analytic signal (Hilbert transform per raw
-    channel along time, then the same delays), used by the phase coherence factor."""
+    """Delayed channel samples s[x, z, t, e] per transmit t and Hann receive weights w[x, z, e];
+    s.sum(axis=2) is the transmit-compounded cube. With quadrature=True, s is complex: the
+    delayed analytic signal (Hilbert transform per raw channel along time, then the same delays),
+    used by the phase and joint coherence factors."""
     rf, ex, c, fs = d["rf"].astype(np.float64), d["elem_x"], d["c"], d["fs"]
     if quadrature:
-        rf = hilbert(rf, axis=2)
+        # Keep the real part bit-exact (the FFT round trip leaves ~1e-16 residue, which SLSC's
+        # normalised correlation turns into +-1 on pixels where every channel is zero).
+        rf = rf + 1j * hilbert(rf, axis=2).imag
     L = ex[-1] - ex[0]
     X, Z = np.meshgrid(xs, zs, indexing="ij")
-    s = np.zeros(X.shape + (len(ex),), complex if quadrature else float)
+    s = np.zeros(X.shape + (len(d["angles"]), len(ex)), complex if quadrature else float)
     w = np.zeros(X.shape + (len(ex),))
     half = np.maximum(Z / (2 * fnum), d["pitch"])
     for e, xe in enumerate(ex):
@@ -41,7 +44,7 @@ def channel_cube(d, xs, zs, fnum=1.5, quadrature=False):
             ok = (i0 >= 0) & (i0 < rf.shape[2] - 1) & (w[..., e] > 0)
             i0c = np.clip(i0, 0, rf.shape[2] - 2)
             ch = rf[t, e]
-            s[..., e] += np.where(ok, ch[i0c] + (idx - i0) * (ch[i0c + 1] - ch[i0c]), 0.0)
+            s[..., t, e] = np.where(ok, ch[i0c] + (idx - i0) * (ch[i0c + 1] - ch[i0c]), 0.0)
     return s, w
 
 
@@ -68,6 +71,17 @@ def pcf(a, w, gamma=1.0):          # Camacho et al. 2009: phase spread of the de
     pha = np.where(phi >= 0, phi - np.pi, phi + np.pi)
     sf = min(phi.std(), pha.std())
     return (w * a.real).sum() * max(0.0, 1 - gamma * sf / (np.pi / np.sqrt(3)))
+
+
+def jcf(a, w, alpha=2.0):          # Khetan & Mertz 2025 eq. 4: a[t, e] delayed analytic, per transmit
+    v = a * w[None, :]
+    m, n = v.shape
+    rows, cols = np.abs(v.sum(1)) ** alpha, np.abs(v.sum(0)) ** alpha
+    rows_a, cols_a = (np.abs(v) ** alpha).sum(1), (np.abs(v) ** alpha).sum(0)
+    r = np.divide(rows, rows_a, out=np.zeros(m), where=rows_a > 0)  # an all-zero row/column gets weight 0
+    c = np.divide(cols, cols_a, out=np.zeros(n), where=cols_a > 0)
+    wt = np.outer(r, c) / (m * n) ** (alpha - 1)
+    return np.abs((wt * v).sum()) / (m * n)
 
 
 def scf(v, p=1.0):               # Camacho et al. 2009: |1 - sqrt(1 - mean(b)^2)|^p, b = sign
@@ -156,10 +170,19 @@ def bandpass_2f0(img, dz, f0, c):  # F-DMAS: Gaussian band-pass at 2 f0 along de
     return np.real(np.fft.ifft(np.fft.fft(img, n, axis=1) * h, axis=1))[:, :img.shape[1]]
 
 
-METHODS = ["das", "das_cf", "das_gcf", "das_pcf", "das_scf", "das_snrd", "pdas", "pdas3", "dmas", "fdmas", "mv", "eigmv", "slsc"]
+METHODS = ["das", "das_cf", "das_gcf", "das_jcf", "das_pcf", "das_scf", "das_snrd", "pdas", "pdas3", "dmas", "fdmas", "mv", "eigmv", "slsc"]
 
 
-def numpy_image(method, s, w, d, dz):
+def numpy_image(method, st, w, d, dz):
+    if method == "das_jcf":  # per transmit, amplitude output (no Hilbert envelope)
+        nx, nz = st.shape[:2]
+        out = np.zeros((nx, nz))
+        for ix in range(nx):
+            for iz in range(nz):
+                act = w[ix, iz] > 0
+                out[ix, iz] = jcf(st[ix, iz][:, act], w[ix, iz, act])
+        return out
+    s = st.sum(axis=2)
     if method != "das_pcf":
         s = s.real  # every other method uses the delayed RF only
     nx, nz, _ = s.shape

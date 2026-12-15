@@ -114,14 +114,21 @@ double cnr(const std::vector<double>& inside, const std::vector<double>& outside
 
 double gcnr(const std::vector<double>& inside, const std::vector<double>& outside, int bins) {
     if (inside.empty() || outside.empty() || bins < 2) return 0.0;
+    // gCNR is invariant to monotonic transforms, but a histogram with linear bins is not: for
+    // non-negative amplitudes with a high dynamic range (e.g. JCF, ~100 dB) nearly every sample
+    // lands in the lowest bin and the overlap is grossly overestimated. Non-negative data are
+    // therefore binned in log amplitude (values below 1e-12 of the maximum share the lowest bin).
     const auto [a0, a1] = std::minmax_element(inside.begin(), inside.end());
     const auto [b0, b1] = std::minmax_element(outside.begin(), outside.end());
-    const double lo = std::min(*a0, *b0), hi = std::max(*a1, *b1);
+    const bool use_log = std::min(*a0, *b0) >= 0.0 && std::max(*a1, *b1) > 0.0;
+    const double floor = use_log ? 1e-12 * std::max(*a1, *b1) : 0.0;
+    auto tr = [&](double x) { return use_log ? std::log(std::max(x, floor)) : x; };
+    const double lo = std::min(tr(*a0), tr(*b0)), hi = std::max(tr(*a1), tr(*b1));
     if (hi <= lo) return 0.0;
     std::vector<double> hi_h(static_cast<std::size_t>(bins)), ho_h(static_cast<std::size_t>(bins));
     auto fill = [&](const std::vector<double>& v, std::vector<double>& h) {
         for (double x : v) {
-            auto b = static_cast<std::size_t>((x - lo) / (hi - lo) * bins);
+            auto b = static_cast<std::size_t>((tr(x) - lo) / (hi - lo) * bins);
             h[std::min(b, h.size() - 1)] += 1.0 / static_cast<double>(v.size());
         }
     };

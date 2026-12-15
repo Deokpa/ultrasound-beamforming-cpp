@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <complex>
 #include <numbers>
 #include <random>
 #include <cstdio>
@@ -37,7 +38,7 @@ class AllMethods : public ::testing::TestWithParam<std::string> {};
 TEST_P(AllMethods, PointTargetIsFocusedAtTheRightPlace) {
     // Coherence images (SLSC) do not localise a noise-free point: every echo is fully coherent,
     // sidelobes included. They are tested on their own properties below.
-    if (make_combiner(GetParam())->output_is_amplitude()) GTEST_SKIP() << "coherence image";
+    if (GetParam() == "slsc") GTEST_SKIP() << "coherence image";
     const double x0 = 2e-3, z0 = 18e-3;
     for (Mode mode : {Mode::PlaneWave, Mode::Photoacoustic}) {
         const Acquisition acq = simulate(point_phantom({x0}, {z0}), small_probe(mode));
@@ -547,4 +548,90 @@ TEST(Pcf, ZeroForUniformlySpreadPhases) {
     std::vector<float> s, w;
     for (double p : ph) { s.push_back(static_cast<float>(std::cos(p))); s.push_back(static_cast<float>(std::sin(p))); w.push_back(1.0f); w.push_back(1.0f); }
     EXPECT_NEAR(make_combiner("das_pcf")->combine(PixelChannels{s, w, s.size()}), 0.0f, 1e-3f);
+}
+
+// ---- Joint coherence factor (das_jcf) and the per-transmit path ----
+
+namespace {
+// Delayed I/Q matrix [m][2e], [2e+1] for the combiner, from complex samples z[m][e].
+std::vector<float> interleave(const std::vector<std::vector<std::complex<double>>>& z) {
+    std::vector<float> s;
+    for (const auto& row : z)
+        for (const auto& v : row) { s.push_back(static_cast<float>(v.real())); s.push_back(static_cast<float>(v.imag())); }
+    return s;
+}
+} // namespace
+
+TEST(Jcf, AlphaTwoIsTheProductOfTransmitAndReceiveCoherenceFactors) {
+    // Khetan & Mertz eq. 4 with a = 2: w_mn = CF over transmits of column n x CF over elements
+    // of row m. Check the combiner against that closed form on a random complex matrix.
+    const std::size_t M = 5, N = 7;
+    std::mt19937 rng(3);
+    std::normal_distribution<double> g(0.0, 1.0);
+    std::vector<std::vector<std::complex<double>>> z(M, std::vector<std::complex<double>>(N));
+    for (auto& row : z)
+        for (auto& v : row) v = {1.0 + 0.6 * g(rng), 0.6 * g(rng)};
+    const std::vector<float> s = interleave(z), w(2 * N, 1.0f);
+    std::complex<double> b = 0.0;
+    for (std::size_t m = 0; m < M; ++m)
+        for (std::size_t n = 0; n < N; ++n) {
+            std::complex<double> r = 0.0, c = 0.0;
+            double re = 0.0, ce = 0.0;
+            for (std::size_t k = 0; k < N; ++k) { r += z[m][k]; re += std::norm(z[m][k]); }
+            for (std::size_t k = 0; k < M; ++k) { c += z[k][n]; ce += std::norm(z[k][n]); }
+            const double cf_rx = std::norm(r) / (N * re), cf_tx = std::norm(c) / (M * ce);
+            EXPECT_LE(cf_rx * cf_tx, 1.0);
+            b += cf_rx * cf_tx * z[m][n];
+        }
+    const float expect = static_cast<float>(std::abs(b) / (M * N));
+    const float got = make_combiner("das_jcf")->combine_transmits(TransmitChannels{s.data(), w, M, 2 * N, 2 * N});
+    EXPECT_NEAR(got, expect, 1e-5f * expect);
+}
+
+TEST(Jcf, OneForACoherentMatrixAndSmallForRandomPhases) {
+    const std::size_t M = 9, N = 32;
+    std::vector<std::vector<std::complex<double>>> z(M, std::vector<std::complex<double>>(N, std::polar(0.8, 0.4)));
+    std::vector<float> s = interleave(z), w(2 * N, 1.0f);
+    const auto jcf = make_combiner("das_jcf");
+    EXPECT_NEAR(jcf->combine_transmits(TransmitChannels{s.data(), w, M, 2 * N, 2 * N}), 0.8f, 1e-5f);
+    std::mt19937 rng(1);
+    std::uniform_real_distribution<double> ph(-std::numbers::pi, std::numbers::pi);
+    for (auto& row : z)
+        for (auto& v : row) v = std::polar(0.8, ph(rng));
+    s = interleave(z);
+    // |DAS| / MN of random phases is ~ 0.8 / sqrt(MN) = 0.047; the weights push it far lower.
+    EXPECT_LT(jcf->combine_transmits(TransmitChannels{s.data(), w, M, 2 * N, 2 * N}), 0.005f);
+}
+
+namespace {
+// Plain DAS written against the per-transmit interface: sum over transmits and elements of the
+// in-phase samples. beamform_per_transmit() with it must equal the v0 engine with "das".
+class PerTransmitDas final : public Combiner {
+public:
+    std::string name() const override { return "per_transmit_das"; }
+    bool needs_quadrature() const override { return true; }
+    bool needs_transmits() const override { return true; }
+    float combine(const PixelChannels&) const override { return 0.0f; }
+    float combine_transmits(const TransmitChannels& px) const override {
+        double acc = 0.0;
+        for (std::size_t m = 0; m < px.n_tx; ++m)
+            for (std::size_t e = 0; e < px.n_elem; e += 2) acc += px.w[e] * px.s[m * px.n_elem + e];
+        return static_cast<float>(acc);
+    }
+};
+} // namespace
+
+TEST(Jcf, PerTransmitPathMatchesTheReferenceDelays) {
+    const double x0 = 1e-3, z0 = 16e-3;
+    const Acquisition acq = simulate(point_phantom({x0}, {z0}), small_probe(Mode::PlaneWave));
+    const Grid g = local_grid(x0, z0, acq.wavelength());
+    const Image a = beamform(acq, g, PerTransmitDas{});
+    const Image b = beamform_reference(acq, g, *make_combiner("das"));
+    float mx = 0.0f, diff = 0.0f;
+    for (std::size_t i = 0; i < a.data.size(); ++i) {
+        mx = std::max(mx, std::abs(b.data[i]));
+        diff = std::max(diff, std::abs(a.data[i] - b.data[i]));
+    }
+    ASSERT_GT(mx, 0.0f);
+    EXPECT_LT(diff / mx, 1e-5f);
 }
