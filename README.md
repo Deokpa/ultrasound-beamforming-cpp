@@ -5,14 +5,47 @@
 C++20 implementations of the linear-array reconstruction (beamforming) algorithms compared by
 Prakash, Manwar & Avanaki, *"Evaluation of 10 current image reconstruction algorithms for linear
 array photoacoustic imaging"* (J. Biophotonics 2024), moved from photoacoustics to **plane-wave
-ultrasound** and evaluated on Field II / k-Wave simulations under identical conditions.
+ultrasound** and evaluated on Field II simulations under identical conditions. The DAS baseline
+follows Perrot et al., *"So you think you can DAS?"* (Ultrasonics 2021).
 
-The DAS baseline follows Perrot et al., *"So you think you can DAS?"* (Ultrasonics 2021): steered
-plane-wave compounding, f-number-limited receive aperture and explicit speed-of-sound handling.
+## At a glance
+
+* **15 reconstruction methods, one delay engine.** DAS, six coherence factors (CF, GCF, PCF, SCF,
+  SNRD, JCF), pDAS, DMAS/F-DMAS, MV/EIGMV, SLSC and Stolt f-k migration. Every method sees the same
+  delayed data, so the comparison isolates the combining step.
+* **Checked, not just implemented.**
+  * Every combiner is re-implemented independently in NumPy from its paper. Lateral FWHM agrees
+    with C++ within 0.003 mm.
+  * DAS matches first-principles resolution.
+  * Where the results differ from a paper (MV two-point resolution, f-k CNR, the JCF gCNR gain),
+    the difference is listed as an open item, not hidden. See [validation.md](docs/validation.md).
+* **Measured speed-ups.** DAS runs 8.3× faster than the naive v0 engine: 48 ms per 128 × 1024
+  frame on 4 cores. The steps are delay tables, cache tiling and AVX2 gathers. OpenMP scales
+  3.9–4.2× on 4 cores. Every kernel is tested against v0 and timed in the same run.
+* **FPGA golden reference.** A bit-accurate fixed-point DAS exports RTL test vectors. A bit-width
+  study shows that delay resolution, not ADC width, limits accuracy.
+* **Complete imaging chain.** B-mode display (TGC, log compression, scan conversion) and colour
+  Doppler (wall filter, Kasai and Loupas estimators).
+
+| I want to… | Read |
+|---|---|
+| understand what each method does and when to use it | [docs/algorithms.md](docs/algorithms.md) |
+| know whether the numbers are right | [docs/validation.md](docs/validation.md) |
+| see the optimisation steps and timings | [docs/benchmarks.md](docs/benchmarks.md) |
+| see the fixed-point FPGA data path | [docs/fixed_point.md](docs/fixed_point.md) |
+| read the code structure | [docs/DESIGN.md](docs/DESIGN.md) |
+
+Quick start, with no MATLAB needed (built-in simulator):
+
+```bash
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build --parallel
+./build/usbf simulate --phantom points --out data/synth_points.h5
+./build/usbf run --in data/synth_points.h5 --out results/synth_points --methods all
+```
 
 ## Why this repository
 
-* **One delay engine, many combiners.** Time of flight, interpolation and apodization are shared;
+* **Shared delay engine.** Time of flight, interpolation and apodization are shared;
   each method only implements how the delayed channel samples of a pixel are combined. The
   comparison is fair by construction and the timings isolate the combining step.
 * **Reproducible end to end.** `scripts/run_all.sh` builds, tests, beamforms every dataset,
@@ -55,7 +88,7 @@ apodization → 57.5 dB SQNR. Details: [docs/fixed_point.md](docs/fixed_point.md
 ## Validation
 
 Every combiner was re-implemented independently in NumPy from its paper's equations: lateral
-FWHM agrees with the C++ images to within 0.003 mm for all 11 combiners (EIGMV included). DAS matches first-principles
+FWHM agrees with the C++ images to within 0.003 mm for all 14 combiners. DAS matches first-principles
 predictions: axial FWHM 0.223 mm vs a raw pulse width of 0.226 mm, and lateral 0.86 mm vs
 0.93 mm from the effective aperture. The relative effects agree with Matrone 2015 (F-DMAS),
 Lediju 2011 (SLSC) and the SBR and noise rankings of Prakash 2024.
