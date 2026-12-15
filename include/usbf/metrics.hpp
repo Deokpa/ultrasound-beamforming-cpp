@@ -42,6 +42,7 @@ double stddev(const std::vector<double>& v);
 // Contrast-to-noise ratio |mu_i - mu_o| / sqrt(var_i + var_o).
 double cnr(const std::vector<double>& inside, const std::vector<double>& outside);
 // Generalized CNR (Rodriguez-Molares et al. 2020): 1 - overlap of the two histograms.
+// Non-negative data (envelopes) are binned in log amplitude, see metrics.cpp.
 double gcnr(const std::vector<double>& inside, const std::vector<double>& outside, int bins = 256);
 // Signal-to-background ratio (Prakash et al. eq. 20): mean(signal) / std(background).
 double sbr(const std::vector<double>& signal, const std::vector<double>& background);

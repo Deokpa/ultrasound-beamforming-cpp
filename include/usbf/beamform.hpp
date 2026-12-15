@@ -60,6 +60,17 @@ struct ChannelTile {
     std::size_t rows = 0;
 };
 
+// Delayed samples of one pixel *before* transmit compounding: row-major [transmit][element].
+// Used by combiners that weigh the transmit/receive matrix as a whole (e.g. the joint coherence
+// factor). The receive apodization does not depend on the transmit.
+struct TransmitChannels {
+    const float* s = nullptr;  // n_tx x n_elem delayed samples
+    std::span<const float> w;  // receive apodization per element (0 = outside aperture)
+    std::size_t n_tx = 0;
+    std::size_t n_elem = 0;
+    std::size_t n_active = 0;  // number of elements with w > 0
+};
+
 class Combiner {
 public:
     virtual ~Combiner() = default;
@@ -85,6 +96,10 @@ public:
     // e.g. to read the instantaneous phase. beamform() then runs on with_quadrature(acq), so in
     // PixelChannels element 2k is the in-phase sample of channel k and 2k+1 its quadrature.
     virtual bool needs_quadrature() const { return false; }
+    // true when the combiner needs every transmit separately: beamform() then runs
+    // beamform_per_transmit(), which calls combine_transmits() instead of combine().
+    virtual bool needs_transmits() const { return false; }
+    virtual float combine_transmits(const TransmitChannels& /*px*/) const { return 0.0f; }
 };
 
 // Copy of `acq` with 2N elements: element 2k = channel k, element 2k+1 = its Hilbert transform
@@ -92,6 +107,13 @@ public:
 // analytic signal I + jQ of every channel, so the unchanged delay engines can serve phase-based
 // combiners. Costs twice the work of the plain acquisition.
 Acquisition with_quadrature(const Acquisition& acq);
+
+// Scalar delay engine (as the v0 reference) that keeps the transmits apart and calls
+// comb.combine_transmits() per pixel. beamform() and beamform_reference() use it for every
+// combiner with needs_transmits(); the per-transmit matrix is the method's cost, so there is no
+// tiled or SIMD variant of it.
+Image beamform_per_transmit(const Acquisition& acq, const Grid& grid, const Combiner& comb,
+                            const BeamformParams& p = {});
 
 // Detection after beamforming: envelope of the RF, or the clipped amplitude for combiners whose
 // output is not RF.
@@ -105,7 +127,7 @@ Image beamform(const Acquisition& acq, const Grid& grid, const Combiner& comb, c
 Image beamform_reference(const Acquisition& acq, const Grid& grid, const Combiner& comb,
                          const BeamformParams& p = {});
 
-// Factory: "das", "das_cf", "das_gcf", "das_pcf", "das_scf", "das_snrd", "pdas", "pdas3", "dmas", "fdmas", "mv", "eigmv",
+// Factory: "das", "das_cf", "das_gcf", "das_jcf", "das_pcf", "das_scf", "das_snrd", "pdas", "pdas3", "dmas", "fdmas", "mv", "eigmv",
 // "slsc" (see available_methods()).
 std::unique_ptr<Combiner> make_combiner(const std::string& name);
 std::vector<std::string> available_methods();

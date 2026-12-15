@@ -6,15 +6,17 @@ every channel sample, at channel SNRs from 20 dB down to −30 dB, with three in
 realisations per level.
 
 ```bash
+M=das,das_cf,das_gcf,das_jcf,das_pcf,das_scf,das_snrd,pdas,pdas3,dmas,fdmas,mv,slsc
 ./build/usbf noise --in data/fieldii_points.h5 --out docs/results/noise_fieldii_points.csv \
-    --snr inf,20,10,0,-10,-20,-30 --seeds 3
+    --snr inf,20,10,0,-10,-20,-30 --seeds 3 --methods $M
 ./build/usbf noise --in data/fieldii_cyst.h5 --out docs/results/noise_fieldii_cyst.csv \
-    --snr inf,20,10,0,-10,-20,-30 --seeds 3
+    --snr inf,20,10,0,-10,-20,-30 --seeds 3 --methods $M
 python3 scripts/plot_noise.py --points docs/results/noise_fieldii_points.csv \
     --cyst docs/results/noise_fieldii_cyst.csv --out docs/results
 ```
 
-The sweep is 10 methods × 19 runs × 2 datasets and takes a few minutes on a 4-core VM. EIGMV is left out by default (31 s per frame); add it with `--methods`.
+The sweep is 13 methods × 19 runs × 2 datasets and takes about 15 minutes on a 4-core VM, most of it JCF
+(~10 s per frame). EIGMV is left out (~35 s per frame); add it to `--methods` if needed.
 
 ## Definitions
 
@@ -40,14 +42,17 @@ The sweep is 10 methods × 19 runs × 2 datasets and takes a few minutes on a 4-
 | Method | gCNR clean | 0 dB | −10 dB | −20 dB | SNR where gCNR < 0.5 |
 |---|---|---|---|---|---|
 | DAS | 0.96 | 0.84 | 0.46 | 0.10 | −8.9 dB |
-| DAS+CF | 0.96 | 0.87 | 0.53 | 0.13 | −10.8 dB |
-| DAS+SCF | 0.88 | 0.82 | 0.52 | 0.13 | −10.5 dB |
-| DAS+SNRD | 0.94 | 0.86 | 0.54 | 0.14 | −11.1 dB |
-| p-DAS (p=2) | 0.96 | 0.85 | 0.50 | 0.12 | −9.9 dB |
-| p-DAS (p=3) | 0.91 | 0.84 | 0.52 | 0.13 | −10.5 dB |
-| DMAS (no band-pass) | 0.62 | 0.62 | 0.47 | 0.11 | −8.1 dB |
-| F-DMAS | 0.96 | 0.88 | 0.53 | 0.13 | −10.8 dB |
-| MV | 0.76 | 0.51 | 0.27 | 0.08 | −0.2 dB |
+| DAS+CF | 0.96 | 0.88 | 0.53 | 0.14 | −10.9 dB |
+| DAS+GCF | 0.97 | 0.89 | 0.53 | 0.13 | −10.8 dB |
+| DAS+JCF | 0.96 | 0.81 | 0.40 | 0.09 | −7.5 dB |
+| DAS+PCF | 0.96 | 0.86 | 0.51 | 0.13 | −10.2 dB |
+| DAS+SCF | 0.89 | 0.84 | 0.53 | 0.14 | −10.7 dB |
+| DAS+SNRD | 0.95 | 0.88 | 0.54 | 0.14 | −11.1 dB |
+| p-DAS (p=2) | 0.97 | 0.85 | 0.50 | 0.13 | −9.9 dB |
+| p-DAS (p=3) | 0.91 | 0.85 | 0.52 | 0.13 | −10.6 dB |
+| DMAS (no band-pass) | 0.63 | 0.62 | 0.47 | 0.12 | −8.2 dB |
+| F-DMAS | 0.96 | 0.88 | 0.53 | 0.14 | −10.8 dB |
+| MV | 0.76 | 0.51 | 0.27 | 0.08 | −0.3 dB |
 | SLSC | 1.00 | 1.00 | 0.93 | 0.32 | −17.0 dB |
 
 Full tables (CNR, contrast, noise floor, FWHM at every level):
@@ -60,7 +65,7 @@ Full tables (CNR, contrast, noise floor, FWHM at every level):
    incoherent, so it averages out of the short-lag correlation, while the speckle signal stays
    coherent (Lediju et al. 2011). The price is still resolution (point FWHM 1.9 mm vs 0.86 mm).
 2. **Coherence-weighted and nonlinear DAS variants gain only 1–2 dB.** CF, F-DMAS, SCF and
-   p-DAS hold gCNR a little longer than DAS (−10.8 vs −8.9 dB), and the noise floor around point
+   p-DAS hold gCNR a little longer than DAS (−10.9 vs −8.9 dB), and the noise floor around point
    targets stays 20–35 dB lower than DAS at every SNR. Their advantage is noise *suppression* in
    empty regions, not a better separation of cyst and speckle once noise and speckle overlap.
 3. **MV is the least robust.** Its gCNR is already lower than DAS on clean data (0.76) and falls
@@ -70,7 +75,12 @@ Full tables (CNR, contrast, noise floor, FWHM at every level):
    (0.20 → 0.30 mm at −30 dB) because a strong point still dominates the covariance.
 4. **DAS's noise floor follows the noise one-to-one** (−65 → −20 dB from 20 → −30 dB), the
    expected linear behaviour; this is also checked by a unit test.
-5. **Unfiltered DMAS looks flat down to 0 dB** only because its baseband term already limits it
+5. **JCF is the exception among the coherence weights.** Around point targets it has the lowest
+   noise floor of all methods (−112 dB clean, −74 dB at −10 dB SNR), but its cyst gCNR falls below
+   0.5 at −7.5 dB, 1.4 dB *before* DAS. A likely reason, not tested here: at low SNR the transmit
+   and receive coherences of speckle drop together, and their product (α = 2) pushes speckle
+   pixels down towards the noise-only cyst. See [jcf.md](jcf.md).
+6. **Unfiltered DMAS looks flat down to 0 dB** only because its baseband term already limits it
    (gCNR 0.62 on clean data); with the band-pass (F-DMAS) it behaves like the other DAS variants.
 
 Caveat: at −20 dB and below, the lateral FWHM of several nonlinear methods *shrinks*

@@ -4,6 +4,7 @@
 #include "usbf/signal.hpp"
 
 #include <algorithm>
+#include <complex>
 #include <numeric>
 #include <vector>
 
@@ -120,6 +121,71 @@ public:
     }
 private:
     double gamma_;
+};
+
+// Joint coherence factor for plane-wave compounding (Khetan & Mertz, Ultrasonics 149:107573,
+// 2025; arXiv:2404.12533, doi:10.48550/arXiv.2404.12533, eq. 4). With the delayed analytic
+// samples s_mn (transmit m of M, active receive element n of N, apodization w_n included),
+//   w_mn = |sum_m' s_m'n|^a |sum_n' s_mn'|^a / ((MN)^(a-1) sum_m'|s_m'n|^a sum_n'|s_mn'|^a)
+//   B    = (1/MN) sum_mn w_mn s_mn,     output |B|
+// The numerator is the coherent sum over transmits of column n times the coherent sum over
+// elements of row m, so each sample is weighed by the coherence of both its transmit and its
+// receive cross-section. a = 0 gives |DAS|/MN; for a = 2 the weight is exactly
+// CF_transmit(n) x CF_receive(m) (Mallart & Fink CF along each direction). By the power-mean
+// inequality every weight lies in [0, 1] for a >= 1. The paper's example uses a = 2.
+class DasJcf final : public Combiner {
+public:
+    explicit DasJcf(double alpha) : alpha_(alpha) {}
+    std::string name() const override { return "das_jcf"; }
+    bool needs_quadrature() const override { return true; }
+    bool needs_transmits() const override { return true; }
+    bool output_is_amplitude() const override { return true; }
+    // Already-compounded channels (one "transmit"): only the receive half of the weight is left.
+    float combine(const PixelChannels& px) const override {
+        return combine_transmits(TransmitChannels{px.s.data(), px.w, 1, px.s.size(), px.n_active});
+    }
+    float combine_transmits(const TransmitChannels& px) const override {
+        const std::size_t M = px.n_tx;
+        thread_local std::vector<std::size_t> act;
+        act.clear();
+        for (std::size_t e = 0; e + 1 < px.n_elem; e += 2)
+            if (px.w[e] > 0.0f) act.push_back(e);
+        const std::size_t N = act.size();
+        if (M == 0 || N == 0) return 0.0f;
+        thread_local std::vector<std::complex<double>> v, row, col;
+        thread_local std::vector<double> rowa, cola;
+        v.assign(M * N, 0.0); row.assign(M, 0.0); col.assign(N, 0.0);
+        rowa.assign(M, 0.0); cola.assign(N, 0.0);
+        for (std::size_t m = 0; m < M; ++m) {
+            const float* r = px.s + m * px.n_elem;
+            for (std::size_t k = 0; k < N; ++k) {
+                const std::size_t e = act[k];
+                const std::complex<double> z(px.w[e] * static_cast<double>(r[e]), px.w[e] * static_cast<double>(r[e + 1]));
+                v[m * N + k] = z;
+                row[m] += z;
+                col[k] += z;
+                const double pa = power(std::norm(z));
+                rowa[m] += pa;
+                cola[k] += pa;
+            }
+        }
+        // w_mn = a_m b_n / (MN)^(a-1): the weight factorises into a transmit-row and an
+        // element-column term. A row or column with no signal gets weight 0.
+        for (std::size_t m = 0; m < M; ++m) rowa[m] = rowa[m] > 0.0 ? power(std::norm(row[m])) / rowa[m] : 0.0;
+        for (std::size_t k = 0; k < N; ++k) cola[k] = cola[k] > 0.0 ? power(std::norm(col[k])) / cola[k] : 0.0;
+        std::complex<double> b = 0.0;
+        for (std::size_t m = 0; m < M; ++m) {
+            std::complex<double> acc = 0.0;
+            for (std::size_t k = 0; k < N; ++k) acc += cola[k] * v[m * N + k];
+            b += rowa[m] * acc;
+        }
+        b /= std::pow(static_cast<double>(M * N), alpha_ - 1.0);
+        return static_cast<float>(std::abs(b) / static_cast<double>(M * N));
+    }
+private:
+    // |z|^alpha from |z|^2; alpha = 2 (the default) skips pow().
+    double power(double norm2) const { return alpha_ == 2.0 ? norm2 : std::pow(norm2, 0.5 * alpha_); }
+    double alpha_;
 };
 
 // DAS weighted by the sign coherence factor (eq. 19), sensitivity p.
@@ -400,6 +466,7 @@ std::unique_ptr<Combiner> make_combiner(const std::string& name) {
     if (name == "das") return std::make_unique<Das>();
     if (name == "das_cf") return std::make_unique<DasCf>();
     if (name == "das_gcf") return std::make_unique<DasGcf>(1);
+    if (name == "das_jcf") return std::make_unique<DasJcf>(2.0);
     if (name == "das_pcf") return std::make_unique<DasPcf>(1.0);
     if (name == "das_scf") return std::make_unique<DasScf>(1.0);
     if (name == "das_snrd") return std::make_unique<DasSnrd>(std::numbers::pi, 0.5);
@@ -414,7 +481,7 @@ std::unique_ptr<Combiner> make_combiner(const std::string& name) {
 }
 
 std::vector<std::string> available_methods() {
-    return {"das", "das_cf", "das_gcf", "das_pcf", "das_scf", "das_snrd", "pdas", "pdas3", "dmas", "fdmas", "mv", "eigmv", "slsc"};
+    return {"das", "das_cf", "das_gcf", "das_jcf", "das_pcf", "das_scf", "das_snrd", "pdas", "pdas3", "dmas", "fdmas", "mv", "eigmv", "slsc"};
 }
 
 } // namespace usbf

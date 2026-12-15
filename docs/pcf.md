@@ -54,9 +54,9 @@ the README table.
 | Lateral FWHM (mm) | 0.861 | 0.693 | 0.501 | **0.479** |
 | SBR | 105.6 | 857.5 | 400.1 | 652.5 |
 | Cyst CNR | 3.04 | 3.05 | 1.97 | 2.98 |
-| Cyst gCNR | 0.96 | 0.96 | 0.88 | 0.96 |
+| Cyst gCNR | 0.96 | 0.96 | 0.89 | 0.96 |
 | Cyst contrast (dB) | −27.3 | −34.3 | −24.5 | −31.9 |
-| Channel SNR at which gCNR < 0.5 | −8.9 dB | −10.8 dB | −10.5 dB | −10.2 dB |
+| Channel SNR at which gCNR < 0.5 | −8.9 dB | −10.9 dB | −10.7 dB | −10.2 dB |
 
 * **Resolution and side lobes:**
   * PCF gives the narrowest main lobe of the coherence-factor family: 44 % narrower than DAS and

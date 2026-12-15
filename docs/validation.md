@@ -55,6 +55,9 @@ each combiner as written in its paper, and runs on the C++ image grid around eve
 * SLSC correlations are computed per lag with plain loops.
 * PCF takes the phases from `scipy.signal.hilbert` + the same delays; C++ delays a Hilbert-
   transformed copy of every channel through the unchanged delay engine (`with_quadrature`).
+* JCF keeps the transmits apart (`channel_cube` returns s[x, z, transmit, element]) and forms the
+  row and column sums of eq. 4 with NumPy reductions; C++ uses the per-transmit scalar engine
+  (`beamform_per_transmit`).
 * MV uses `numpy.linalg.solve`, while C++ uses its own Cholesky solver.
 * EIGMV uses `numpy.linalg.eigh` (LAPACK), while C++ uses its own Householder + implicit-QR eigensolver.
 
@@ -63,6 +66,7 @@ each combiner as written in its paper, and runs on the C++ image grid around eve
 | DAS | 0.861 mm | 0.861 mm | −76 dB |
 | DAS+CF | 0.693 | 0.693 | −60 dB |
 | DAS+GCF | 0.840 | 0.840 | −65 dB |
+| DAS+JCF | 0.493 | 0.493 | −136 dB |
 | DAS+PCF | 0.479 | 0.479 | −68 dB |
 | DAS+SCF | 0.501 | 0.502 | −48 dB |
 | DAS+SNRD | 0.713 | 0.713 | −56 dB |
@@ -75,7 +79,13 @@ each combiner as written in its paper, and runs on the C++ image grid around eve
 | SLSC | 1.956 | 1.956 | −132 dB |
 
 The image difference is the largest |NumPy − C++| within ±0.5 mm of each target, both images
-normalised to their local peak.
+normalised to their local peak. JCF and SLSC are compared without a Hilbert envelope (their
+output is already an amplitude), so only float32 rounding remains.
+
+* **SLSC (fixed 12-15):** after the PCF change the script built its cube from the analytic signal
+  and took its real part. The FFT round trip leaves ~1e-16 where every channel is zero, and
+  SLSC's normalised correlation turns that into ±1, so the check reported −25 dB. The real part
+  is now kept bit-exact and the check is back at −132 dB. The C++ SLSC was never affected.
 
 * **DMAS:** the −20 dB is at the axial edge of the local window. Unfiltered DMAS has a large
   baseband term, and the Hilbert transform of a short window differs there from that of the full
@@ -133,6 +143,8 @@ Deliberate deviations from the papers:
 | SLSC under channel noise | Lediju 2011: B-mode CNR unchanged, SLSC CNR 1.2 → 2.2 with noise 10 dB below the signal | SLSC keeps gCNR 1.00 to 0 dB SNR, DAS falls to 0.84 | Yes |
 | SLSC on point targets | Lediju 2011: points "largely absent", low conspicuity | Point FWHM 2.3× DAS, SBR lower than DAS | Yes (same mechanism: coherence is amplitude-independent) |
 | GCF cyst CNR | Li & Li 2003, M0 = 1–2: CNR +16 to +41 % (simulation and phantom, with and without phase aberration; conference version, IUS 2002) | 3.04 → 3.59 (+18 %), contrast −27.3 → −36.7 dB | Yes (same range; no aberration here) |
+| JCF gCNR | Khetan & Mertz 2025: gCNR rises clearly with α, other coherence weights do not raise it (phantom and in vivo, 45–75 angles over ±10–24°; values only in their figures) | gCNR 0.962 → 0.965 (α = 2), 0.968 (α = 0.5 and 1); clean 11-angle simulation | Not reproduced (no gain on clean data; open) |
+| JCF resolution | Khetan & Mertz 2025: peak widths similar to DAS | Lateral FWHM 0.86 → 0.49 mm, axial 0.24 → 0.19 mm, SBR 106 → 21 000 | Different: narrower here |
 | PCF side lobes and beam width | Camacho 2009: grating and side lobes suppressed, narrower beam | FWHM 0.86 → 0.48 mm, SBR 106 → 653, CNR kept (3.04 → 2.98) | Same direction (their numbers not re-checked) |
 | MV main lobe | Synnevåg 2007: much narrower than DAS; speckle needs temporal averaging | 0.86 → 0.22 mm; gCNR 0.76 without averaging | Yes (qualitative; their numbers not re-checked here) |
 
@@ -147,7 +159,7 @@ cannot be compared with pulse-echo ultrasound, so this table compares rankings o
 | Highest SBR | pDAS, DMAS (★★★★) | DAS+CF 858, pDAS3 647, pDAS 501, F-DMAS 359 | Yes for pDAS. Their images are band-passed after reconstruction, so their DMAS matches our F-DMAS; our unfiltered DMAS is lowest (35) |
 | Lowest SBR | DAS, MV, EIGMV, SLSC (★) | DAS 106, SLSC 72, MV 40 | Yes |
 | Noise tolerance good | pDAS, DMAS, SLSC, GSC, FD | SLSC best (−17 dB), CF/F-DMAS/pDAS 1–2 dB better than DAS | Yes |
-| Noise tolerance poor | DAS, MV, EIGMV, TR | MV worst (−0.2 dB), DAS −8.9 dB | Yes |
+| Noise tolerance poor | DAS, MV, EIGMV, TR | MV worst (−0.3 dB), DAS −8.9 dB | Yes |
 | Best resolution | DAS, UBP, pDAS (★★★★, Sparrow) | MV/EIGMV best by FWHM and by two-point dip; DAS and SLSC among the widest by two-point dip | **No** for MV, see below |
 
 **The resolution disagreement is partly a difference of metric.** Prakash et al. use Sparrow's
@@ -216,6 +228,7 @@ Findings:
 | Two-point resolution at other depths, with noise, and with incoherent (random-phase) targets | Planned | Nothing: `usbf sparrow --z` and the noise generator exist |
 | Photoacoustic mode on Prakash's geometry (L7-4, 27.5 mm, k-Wave) | Planned | k-Wave run on a PC with MATLAB |
 | Stolt f-k migration (Garcia 2013) vs DAS, independent NumPy implementation | Done, [fkmig.md](fkmig.md): NumPy vs C++ −40 dB, peaks within 18 µm of DAS; CNR below DAS, unlike the paper's abstract (open) | Garcia's data or settings to reproduce their figures |
+| JCF gCNR gain (Khetan & Mertz 2025) | Not reproduced on clean Field II data, [jcf.md](jcf.md) | Data with clutter or aberration and more angles (e.g. PICMUS in vivo, or a Field II run with 75 angles over ±24°) |
 | f-number and speed-of-sound ablation (Perrot 2021) | Done, [ablation.md](ablation.md): best c = simulated 1540 m/s for DAS, CF and MV; f-number optimum depends on the method | – |
 
 ## References

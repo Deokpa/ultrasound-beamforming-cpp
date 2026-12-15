@@ -38,7 +38,7 @@ code uses the first form; both are a sigmoid that moves the switch-over point.
 |---|---|---|---|---|---|
 | DAS | 0.86 | 106 | 3.04 | 0.96 | −27.3 |
 | DAS+CF | 0.69 | 858 | 3.05 | 0.96 | −34.3 |
-| DAS+SNRD | 0.71 | 769 | 2.62 | 0.94 | −32.7 |
+| DAS+SNRD | 0.71 | 769 | 2.62 | 0.95 | −32.7 |
 
 Under channel noise ([noise.md](noise.md)):
 
@@ -50,14 +50,14 @@ Under channel noise ([noise.md](noise.md)):
 What this shows, without overselling it:
 
 * SNRD sits between DAS and CF in main-lobe width and cyst darkening, as designed.
-* On this clean simulated data it does not beat CF on contrast metrics (gCNR 0.94 vs 0.96,
+* On this clean simulated data it does not beat CF on contrast metrics (gCNR 0.95 vs 0.96,
   CNR 2.62 vs 3.05). The intended benefit (less
   speckle darkening) shows here only as a cyst contrast between DAS and CF; speckle brightness
   itself was not measured separately.
 * In noise the floor around point targets is 3–4 dB lower than with CF. This is mostly because
   the target itself keeps its amplitude: noise lowers CF at the peak, while SNRD's weight stays
   near 1 at a strong target. The floor is measured relative to the peak.
-* gCNR breakdown is −11.1 dB vs −10.8 dB for CF: the same within the spread of 3 noise
+* gCNR breakdown is −11.1 dB vs −10.9 dB for CF: the same within the spread of 3 noise
   realisations.
 
 ## Tests
