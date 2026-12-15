@@ -2,7 +2,10 @@
 
 #include "gather.hpp"
 
+#include "usbf/signal.hpp"
+
 #include <algorithm>
+#include <complex>
 #include <cmath>
 #include <numbers>
 #include <stdexcept>
@@ -323,7 +326,39 @@ bool avx2_available() {
 
 bool simd_available() { return detail::avx2_available(); }
 
+Acquisition with_quadrature(const Acquisition& acq) {
+    acq.validate();
+    if (acq.iq_interleaved) return acq;
+    Acquisition out = acq;
+    out.pitch = acq.pitch > 0 ? acq.pitch : (acq.n_elem > 1 ? acq.elem_x[1] - acq.elem_x[0] : 1e-3);
+    out.allocate(acq.n_tx, 2 * acq.n_elem, acq.n_samp);
+    out.elem_x.resize(2 * acq.n_elem);
+    for (std::size_t e = 0; e < acq.n_elem; ++e) out.elem_x[2 * e] = out.elem_x[2 * e + 1] = acq.elem_x[e];
+    out.iq_interleaved = true;
+    const std::size_t n = next_pow2(2 * acq.n_samp);
+#pragma omp parallel for collapse(2) schedule(static)
+    for (std::size_t tx = 0; tx < acq.n_tx; ++tx)
+        for (std::size_t e = 0; e < acq.n_elem; ++e) {
+            // Analytic signal: zero the negative frequencies, double the positive ones.
+            std::vector<std::complex<double>> a(n, 0.0);
+            const float* ch = acq.channel(tx, e);
+            for (std::size_t i = 0; i < acq.n_samp; ++i) a[i] = ch[i];
+            fft(a, false);
+            for (std::size_t k = 1; k < n / 2; ++k) a[k] *= 2.0;
+            for (std::size_t k = n / 2 + 1; k < n; ++k) a[k] = 0.0;
+            fft(a, true);
+            float* di = out.channel(tx, 2 * e);
+            float* dq = out.channel(tx, 2 * e + 1);
+            for (std::size_t i = 0; i < acq.n_samp; ++i) {
+                di[i] = ch[i];
+                dq[i] = static_cast<float>(a[i].imag());
+            }
+        }
+    return out;
+}
+
 Image beamform(const Acquisition& acq, const Grid& grid, const Combiner& comb, const BeamformParams& p) {
+    if (comb.needs_quadrature() && !acq.iq_interleaved) return beamform(with_quadrature(acq), grid, comb, p);
     // Axial-kernel combiners need the tiled engine (the per-pixel kernels see one depth at a time).
     Kernel k = p.kernel;
     if (comb.axial_halfwidth() > 0 && (k == Kernel::V0Reference || k == Kernel::V1Tables)) k = Kernel::V3Simd;

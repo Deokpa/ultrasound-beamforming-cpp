@@ -24,6 +24,9 @@ struct Acquisition {
     std::vector<double> t0;     // time of the first sample, per transmit [s]
     std::size_t n_tx = 0, n_elem = 0, n_samp = 0;
     std::vector<float> rf;
+    // true when element 2k holds channel k and element 2k+1 its Hilbert transform (same position);
+    // see with_quadrature() in beamform.hpp.
+    bool iq_interleaved = false;
 
     // Targets of the phantom, used by the metrics (optional).
     std::vector<double> point_x, point_z;

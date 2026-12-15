@@ -188,7 +188,8 @@ INSTANTIATE_TEST_SUITE_P(
                       RefCase{"das_scf", Mode::PlaneWave, Apodization::Hann, 1.5},
                       RefCase{"pdas", Mode::PlaneWave, Apodization::Hann, 1.5},
                       RefCase{"dmas", Mode::PlaneWave, Apodization::Hann, 1.5},
-                      RefCase{"fdmas", Mode::PlaneWave, Apodization::Hann, 1.5}));
+                      RefCase{"fdmas", Mode::PlaneWave, Apodization::Hann, 1.5},
+                      RefCase{"das_pcf", Mode::PlaneWave, Apodization::Hann, 1.5}));
 
 TEST(MinimumVariance, UnitGainOnAlignedChannels) {
     // Identical channels: the distortionless constraint w^T 1 = 1 returns the common value.
@@ -491,4 +492,59 @@ TEST(Gcf, KeepsOneCycleApertureVariationThatCfRejects) {
         s[i] = 1.0f + 0.8f * static_cast<float>(std::cos(2.0 * std::numbers::pi * static_cast<double>(i) / n));
     EXPECT_NEAR(combine_one("das_gcf", s), combine_one("das", s), 1e-4f);
     EXPECT_LT(combine_one("das_cf", s), 0.8f * combine_one("das", s));
+}
+
+// ---- Phase coherence factor (das_pcf) and the quadrature path ----
+
+TEST(Quadrature, HilbertOfACosineBurstIsTheSine) {
+    // Element 2k+1 of with_quadrature() is the Hilbert transform of channel k: for a long cosine
+    // burst it is the sine, so I^2 + Q^2 is flat in the middle of the burst.
+    Acquisition acq;
+    acq.fs = 40e6; acq.f0 = 5e6; acq.c = 1540.0; acq.pitch = 0.3e-3;
+    acq.elem_x = {0.0}; acq.angles = {0.0}; acq.t0 = {0.0};
+    acq.allocate(1, 1, 512);
+    for (std::size_t i = 0; i < 512; ++i)
+        acq.channel(0, 0)[i] = static_cast<float>(std::cos(2.0 * std::numbers::pi * 5e6 * static_cast<double>(i) / 40e6));
+    const Acquisition iq = with_quadrature(acq);
+    ASSERT_EQ(iq.n_elem, 2u);
+    EXPECT_TRUE(iq.iq_interleaved);
+    EXPECT_DOUBLE_EQ(iq.elem_x[0], iq.elem_x[1]);
+    for (std::size_t i = 128; i < 384; ++i) {
+        const double s = std::sin(2.0 * std::numbers::pi * 5e6 * static_cast<double>(i) / 40e6);
+        EXPECT_NEAR(iq.channel(0, 1)[i], s, 0.02) << i;
+    }
+}
+
+namespace {
+float pcf_of(const std::vector<double>& phases) {
+    std::vector<float> s, w;
+    for (double ph : phases) {
+        s.push_back(static_cast<float>(std::cos(ph)));
+        s.push_back(static_cast<float>(std::sin(ph)));
+        w.push_back(1.0f);
+        w.push_back(1.0f);
+    }
+    double das = 0.0;
+    for (double ph : phases) das += std::cos(ph);
+    const float out = make_combiner("das_pcf")->combine(PixelChannels{s, w, s.size()});
+    return das != 0.0 ? static_cast<float>(out / das) : 0.0f;
+}
+} // namespace
+
+TEST(Pcf, OneForEqualPhasesAlsoAcrossThePiWrap) {
+    EXPECT_NEAR(pcf_of(std::vector<double>(32, 0.3)), 1.0f, 1e-5f);
+    // Phases scattered tightly around +-pi: the plain standard deviation is ~pi, the auxiliary
+    // phase (shifted by pi) sees the true small spread, so PCF stays close to 1.
+    std::vector<double> wrap;
+    for (int i = 0; i < 32; ++i) wrap.push_back((i % 2 ? 1.0 : -1.0) * (std::numbers::pi - 0.02));
+    EXPECT_GT(pcf_of(wrap), 0.95f);
+}
+
+TEST(Pcf, ZeroForUniformlySpreadPhases) {
+    // Phases uniform on (-pi, pi]: std = pi / sqrt(3) = sigma_0, so PCF = 0.
+    std::vector<double> ph;
+    for (int i = 0; i < 400; ++i) ph.push_back(-std::numbers::pi + (i + 0.5) * 2.0 * std::numbers::pi / 400.0);
+    std::vector<float> s, w;
+    for (double p : ph) { s.push_back(static_cast<float>(std::cos(p))); s.push_back(static_cast<float>(std::sin(p))); w.push_back(1.0f); w.push_back(1.0f); }
+    EXPECT_NEAR(make_combiner("das_pcf")->combine(PixelChannels{s, w, s.size()}), 0.0f, 1e-3f);
 }
