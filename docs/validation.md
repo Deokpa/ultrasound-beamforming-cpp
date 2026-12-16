@@ -190,6 +190,9 @@ Two levels are reported:
 |---|---|---|---|---|---|
 | DAS | 0.683 | 0.559 | 0.748 | 1.10 | 0 |
 | DAS+CF | 0.563 | 0.258 | 0.622 | 1.11 | 0 |
+| DAS+GCF | 0.662 | 0.539 | 0.719 | 1.09 | 0 |
+| DAS+JCF | 0.403 | – | 0.683 | **1.69** | 1.2 % |
+| DAS+PCF | 0.366 | 0.470 | 0.505 | **1.38** | 0 |
 | DAS+SCF | 0.448 | – | 0.491 | 1.09 | 4.0 % |
 | DAS+SNRD | 0.655 | 0.532 | 0.690 | 1.05 | 0 |
 | pDAS (p=2) | 0.564 | 0.478 | 0.606 | 1.08 | 0.05 % |
@@ -204,28 +207,88 @@ Findings:
 
 * **FWHM overstates MV's resolution by a factor of 2.2.** By FWHM, MV is 4.6× sharper than DAS.
   By the two-point test it is 2.3× better (0.33 vs 0.75 mm). For the linear and mildly nonlinear
-  methods (DAS, CF, SNRD, pDAS, DMAS), the two-point distance is 1.05–1.11× FWHM. This
+  methods (DAS, CF, GCF, SNRD, pDAS, DMAS), the two-point distance is 1.05–1.11× FWHM. This
   supports Prakash's point that single-point FWHM is biased for adaptive methods.
+* **The same bias hits the strongest coherence weights.** JCF's FWHM (0.40 mm) suggests it is 1.7×
+  sharper than DAS, but two targets are separated at 0.68 mm, only 9 % better than DAS. PCF keeps
+  more of its advantage (0.50 mm, 1.38× its FWHM). A weight computed from the coherence of the
+  whole aperture is high on each target and low between them only when the two echoes do not
+  overlap on the channels. Once they overlap, the weight is low on both, so the pair is not
+  separated earlier than in DAS. That reading fits the numbers but was not tested separately.
 * **MV and EIGMV still resolve two points best here.** The ranking does not flip to Prakash's
   "DAS among the best". Likely reasons, not tested here: Prakash et al. image photoacoustic sources
   (one-way, no plane-wave compounding, broadband sources) with a different array and depth. Their
   MV may also be set up differently (subarray length, loading). This disagreement stays open.
 * **SLSC is the opposite case.** Its FWHM (1.61 mm) is wide because the coherence is computed over
   an axial kernel, but two targets are separated at 0.75 mm, about the same distance as DAS.
-* **Sparrow (dip > 0.1 %) is fragile for nonlinear methods.** Six of the 11 methods show a small
+* **Sparrow (dip > 0.1 %) is fragile for nonlinear methods.** Seven of the 14 methods show a small
   dip (1–5 %) inside the main lobe of a single target, so Sparrow's limit is not defined for them.
   For DAS+CF the dip is not monotonic in *s*: a 0.1–1 % dip appears at 0.26 mm, but 19 % is only
   reached at 0.62 mm. Prakash et al. report Sparrow for all methods; whether their
   images had the same in-lobe ripple is not known here.
-* Limits: one depth, noise-free and coherent targets (in phase at equal depth). The profile takes
-  the maximum over ±λ in depth, which favours methods whose peak moves slightly in depth.
+* Limits of the table above: one depth, noise-free and coherent targets (in phase at equal
+  depth). The profile takes the maximum over ±λ in depth, which favours methods whose peak moves
+  slightly in depth. The next subsection varies these conditions.
+
+#### Depth, relative phase and channel noise
+
+`scripts/sparrow_sweep.sh` repeats the test at 15 and 40 mm, with the second target shifted in
+depth by λ/8 or λ/4 (90° and 180° two-way phase, `--dphase`), and with channel noise at −10, −20
+and −30 dB (`--snr`, seed 1). The noise SNR is defined, as in [noise.md](noise.md), against the
+mean power of all channel samples, silence included. For sparse point data the echoes therefore
+stand well above the noise. For scale, in the Field II noise sweep −30 dB puts the DAS noise floor
+around the wires 20 dB below their peak. Data: [results/sparrow_conditions.csv](results/sparrow_conditions.csv).
+
+Separation (mm) at which the dip reaches 19 %:
+
+| Method | 27.5 mm | 15 mm | 40 mm | 90° | 180° | −10 dB | −20 dB | −30 dB |
+|---|---|---|---|---|---|---|---|---|
+| DAS | 0.748 | 0.749 | 0.749 | 0.594 | 0.181 | 0.752 | 0.758 | 0.767 |
+| DAS+CF | 0.622 | 0.621 | 0.623 | 0.411 | 0.134 | 0.624 | 0.626 | 0.624 |
+| DAS+PCF | 0.505 | 0.498 | 0.507 | 0.274 | 0.085 | 0.498 | 0.492 | 0.476 |
+| DAS+JCF | 0.683 | 0.680 | 0.683 | 0.487 | 0.108 | 0.686 | 0.697 | 0.702 |
+| F-DMAS | 0.555 | 0.552 | 0.556 | 0.344 | 0.209 | 0.555 | 0.555 | 0.536 |
+| MV | 0.327 | 0.346 | 0.313 | 0.034 | 0.041 | 0.333 | 0.391 | 0.303 |
+| EIGMV | 0.335 | 0.354 | 0.323 | 0.034 | 0.041 | 0.341 | 0.407 | 0.318 |
+| SLSC | 0.752 | 0.686 | 0.745 | 0.863 | 0.947 | 0.677 | 0.600 | 0.582 |
+
+* **Depth:** the dynamic f-number keeps the aperture proportional to depth, so the separation of
+  the linear and coherence-weighted methods does not change from 15 to 40 mm (DAS 0.748–0.749 mm).
+  This is also a unit test (`TwoPoint.DynamicFNumberKeepsTheSeparationIndependentOfDepth`). MV
+  varies by ±6 %.
+* **Phase dominates.** In-phase targets (the table above) are the hardest case. At 180° the echoes
+  cancel midway, so every amplitude method separates them far below its FWHM (DAS 0.18 mm). This
+  is a property of the targets, not of resolution (unit test
+  `TwoPoint.AntiphaseTargetsAreSeparatedMoreEasilyThanInPhaseTargets`). A two-point result is
+  therefore only comparable when the targets' relative phase is known.
+  * Prakash et al. image photoacoustic absorbers, whose relative phase is not controlled in the
+    same way. This is one more condition that differs from theirs.
+* **MV at 90° and 180° is unverified.** MV and EIGMV report a 19 % dip at 0.034 mm (90°), a
+  quarter of their FWHM. This could be the known ability of Capon beamforming to resolve sources
+  that are not in phase. It could also be an artefact of the profile, which takes the maximum
+  over ±λ in depth while the targets sit 37 µm apart in depth. It has not been checked, so it is
+  not used as a resolution claim.
+* **SLSC is the reverse.** SLSC images coherence, not amplitude, so the antiphase null between the
+  targets does not show up and separation gets worse (0.75 → 0.95 mm). Noise lowers the coherence
+  between the targets more than on them, so SLSC separates them earlier as noise grows
+  (0.75 → 0.58 mm at −30 dB).
+* **Noise down to −30 dB changes little for the others.**
+  * DAS goes from 0.748 to 0.767 mm.
+  * MV fluctuates between 0.30 and 0.39 mm. At −20 dB a second noise seed gives 0.349 mm instead
+    of 0.391 mm, so the MV values carry about ±0.04 mm of noise.
+  * MV stays the best method under every noise level tried.
+* **Net effect on the Prakash disagreement.** Depth and noise do not reverse the ranking: MV
+  remains about 2× better than DAS in two-point separation. The relative phase of the targets
+  changes the amplitude methods' results 2.7–8× between in phase and antiphase, so it is the most likely of the tested conditions to
+  explain a different ranking. Testing that would need Prakash's photoacoustic source model (open
+  item).
 
 ## 4. Open items
 
 | Check | Status | What it needs |
 |---|---|---|
 | PICMUS benchmark data (in-silico resolution and contrast phantoms) with published DAS reference values | Not run: the PICMUS servers (creatis.insa-lyon.fr, ustb.no) are not reachable from the CI/cloud environment | The two simulation HDF5 files downloaded once on a PC and provided to the repository (not committed) |
-| Two-point resolution at other depths, with noise, and with incoherent (random-phase) targets | Planned | Nothing: `usbf sparrow --z` and the noise generator exist |
+| Two-point resolution at other depths, with noise, and with non-coherent targets | Done (§3.1): depth and noise do not change the ranking; relative target phase changes the amplitude methods' results 2.7–8×; MV's result at 90°/180° is unverified | Photoacoustic source model of Prakash et al. (PA mode, k-Wave) to test the phase explanation |
 | Photoacoustic mode on Prakash's geometry (L7-4, 27.5 mm, k-Wave) | Planned | k-Wave run on a PC with MATLAB |
 | Stolt f-k migration (Garcia 2013) vs DAS, independent NumPy implementation | Done, [fkmig.md](fkmig.md): NumPy vs C++ −40 dB, peaks within 18 µm of DAS; CNR below DAS, unlike the paper's abstract (open) | Garcia's data or settings to reproduce their figures |
 | JCF gCNR gain (Khetan & Mertz 2025) | Not reproduced on clean Field II data, [jcf.md](jcf.md) | Data with clutter or aberration and more angles (e.g. PICMUS in vivo, or a Field II run with 75 angles over ±24°) |

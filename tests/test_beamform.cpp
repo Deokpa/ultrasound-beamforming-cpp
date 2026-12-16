@@ -635,3 +635,40 @@ TEST(Jcf, PerTransmitPathMatchesTheReferenceDelays) {
     ASSERT_GT(mx, 0.0f);
     EXPECT_LT(diff / mx, 1e-5f);
 }
+
+// ---- Two-point resolution: physics of the Sparrow conditions (usbf sparrow --dphase, --z) ----
+
+namespace {
+// DAS lateral profile (envelope max over +-lambda in depth) of two targets at +-s/2, depth z0,
+// the second shifted axially by dz.
+double das_pair_dip(double s, double z0, double dz) {
+    SimParams sp = small_probe(Mode::PlaneWave);
+    sp.max_depth = z0 + 5e-3;
+    const double lambda = sp.c / sp.f0;
+    const Acquisition acq = simulate(point_phantom({-s / 2, s / 2}, {z0, z0 + dz}), sp);
+    const Grid g = Grid::uniform(-s / 2 - 1.5e-3, s / 2 + 1.5e-3, lambda / 20, z0 - 1.5e-3, z0 + 1.5e-3, lambda / 16);
+    const auto comb = make_combiner("das");
+    const Image env = detect(beamform(acq, g, *comb), *comb);
+    std::vector<double> p(g.nx(), 0.0);
+    for (std::size_t ix = 0; ix < g.nx(); ++ix)
+        for (std::size_t iz = 0; iz < g.nz(); ++iz)
+            if (std::abs(g.z[iz] - z0) <= lambda) p[ix] = std::max(p[ix], static_cast<double>(env.at(ix, iz)));
+    return pair_dip(p, g.x, s);
+}
+} // namespace
+
+TEST(TwoPoint, AntiphaseTargetsAreSeparatedMoreEasilyThanInPhaseTargets) {
+    // A lambda/4 axial offset is a 180 degree two-way phase shift: the two lobes cancel between
+    // the targets, so the dip at the same separation is much deeper than for in-phase targets.
+    const double lambda = SimParams{}.c / SimParams{}.f0, s = 0.6e-3, z0 = 18e-3;
+    const double in_phase = das_pair_dip(s, z0, 0.0);
+    const double anti = das_pair_dip(s, z0, lambda / 4);
+    EXPECT_GT(anti, in_phase + 0.3) << "in phase " << in_phase << ", antiphase " << anti;
+}
+
+TEST(TwoPoint, DynamicFNumberKeepsTheSeparationIndependentOfDepth) {
+    // The receive aperture grows with depth (z / 2f#), so the lateral PSF and the dip at a given
+    // separation stay the same from 12 to 24 mm.
+    const double s = 0.8e-3;
+    EXPECT_NEAR(das_pair_dip(s, 12e-3, 0.0), das_pair_dip(s, 24e-3, 0.0), 0.08);
+}
