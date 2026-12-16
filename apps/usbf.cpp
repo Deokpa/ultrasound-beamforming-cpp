@@ -4,7 +4,7 @@
 //   usbf run --in data.h5 --out results/<name> [--methods das,das_cf,...,fkmig] [--fnum 1.5] [--apod hann] [--dr 60]
 //   usbf noise --in data.h5 --out noise.csv [--snr inf,30,20,10,0,-10] [--seeds 3] [--methods ...]
 //                                                      AWGN robustness sweep, one CSV row per run
-//   usbf sparrow --out sparrow.csv [--z 27.5e-3] [--methods all] [--tol 1e-6]
+//   usbf sparrow --out sparrow.csv [--z 27.5e-3] [--methods all] [--tol 1e-6] [--dphase 0] [--snr inf] [--seed 1]
 //                                                      two-point (Sparrow) resolution of every method
 //   usbf ablation --points p.h5 --cyst c.h5 --out ablation.csv [--methods das] [--apods hann,boxcar]
 //                 [--fnums 0.5:0.1:3.0] [--cs 1460:10:1620] [--width 0.25e-3]
@@ -341,6 +341,12 @@ int cmd_sparrow(const Args& a) {
     const double s_max = std::stod(get(a, "smax", "3e-3"));
     const double coarse = std::stod(get(a, "step", "50e-6"));
     const double ray = std::stod(get(a, "rayleigh", "0.19"));
+    // Relative two-way phase of the second target, set by an axial offset of dphase/360 * lambda/2
+    // (0 = in phase, the hardest case; 180 = antiphase, a null between them), and channel noise at
+    // a fixed seed so that every separation sees the same noise realisation.
+    const double dphase = std::stod(get(a, "dphase", "0"));
+    const double snr = std::stod(get(a, "snr", "inf"));
+    const auto seed = static_cast<std::uint64_t>(std::stoull(get(a, "seed", "1")));
     std::vector<std::string> methods = split(get(a, "methods", "all"), ',');
     if (methods.size() == 1 && methods[0] == "all") methods = available_methods();
 
@@ -357,7 +363,10 @@ int cmd_sparrow(const Args& a) {
     auto profile = [&](const std::vector<double>& xs, const Combiner& comb, std::vector<double>& xg) {
         const double half = 0.5 * (xs.size() > 1 ? xs[1] - xs[0] : 0.0) + 1.5e-3;
         const Grid g = Grid::uniform(-half, half, lambda / 40, z0 - 2e-3, z0 + 2e-3, lambda / 16);
-        const Acquisition acq = simulate(point_phantom(xs, std::vector<double>(xs.size(), z0)), sp);
+        std::vector<double> zs(xs.size(), z0);
+        if (zs.size() > 1) zs[1] += dphase / 360.0 * lambda / 2.0;
+        Acquisition acq = simulate(point_phantom(xs, zs), sp);
+        if (std::isfinite(snr)) add_awgn(acq, snr, seed);
         const Image env = detect(beamform(acq, g, comb, bp), comb);
         std::vector<double> p(g.nx());
         for (std::size_t ix = 0; ix < g.nx(); ++ix)
@@ -387,9 +396,9 @@ int cmd_sparrow(const Args& a) {
     };
 
     std::ofstream csv(get(a, "out", "sparrow.csv"));
-    csv << "method,fwhm_lat_mm,sparrow_mm,dip19_mm,sparrow_over_fwhm,single_target_lobe_dip\n";
+    csv << "method,z_mm,dphase_deg,snr_db,fwhm_lat_mm,sparrow_mm,dip19_mm,sparrow_over_fwhm,single_target_lobe_dip\n";
     std::cout << "depth " << z0 * 1e3 << " mm, " << sp.angles_deg.size() << " plane waves, f-number " << bp.f_number
-              << ", bisection to " << tol * 1e6 << " um\n";
+              << ", phase " << dphase << " deg, SNR " << snr << " dB, bisection to " << tol * 1e6 << " um\n";
     for (const auto& m : methods) {
         const auto comb = make_combiner(m);
         std::vector<double> xg;
@@ -403,7 +412,8 @@ int cmd_sparrow(const Args& a) {
         const double nan = std::numeric_limits<double>::quiet_NaN();
         const double sparrow = self_dip < 1e-3 ? threshold(*comb, 1e-3) : nan;
         const double rayleigh = threshold(*comb, ray);
-        csv << m << ',' << json_num(fw * 1e3) << ',' << json_num(sparrow * 1e3) << ',' << json_num(rayleigh * 1e3)
+        csv << m << ',' << json_num(z0 * 1e3) << ',' << json_num(dphase) << ',' << (std::isfinite(snr) ? json_num(snr) : "inf")
+            << ',' << json_num(fw * 1e3) << ',' << json_num(sparrow * 1e3) << ',' << json_num(rayleigh * 1e3)
             << ',' << json_num(sparrow / fw) << ',' << json_num(self_dip) << '\n';
         std::cout << "  " << m << ": FWHM " << fw * 1e3 << " mm, Sparrow " << sparrow * 1e3 << " mm, "
                   << ray * 100 << " % dip " << rayleigh * 1e3 << " mm\n" << std::flush;

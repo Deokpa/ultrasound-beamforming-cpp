@@ -95,8 +95,11 @@ Lediju 2011 (SLSC) and the SBR and noise rankings of Prakash 2024.
 
 Prakash's two-point (Sparrow) test, repeated here, shows that single-point FWHM overstates MV's
 resolution by a factor of 2.2: two targets are separated at 0.33 mm, against 0.15 mm FWHM. MV is
-still the best method here (DAS 0.75 mm), while Prakash ranks DAS above MV. That disagreement
-stays open. Details: [docs/validation.md](docs/validation.md#31-two-point-resolution-sparrow-study).
+still the best method here (DAS 0.75 mm), while Prakash ranks DAS above MV. Repeating the test at
+15–40 mm and with channel noise down to −30 dB does not change that ranking. The relative phase of
+the two targets changes every amplitude method's result 2.7–8×, so it is the most likely explanation
+for the different ranking, but it has not been tested on Prakash's photoacoustic sources. The
+disagreement stays open. Details: [docs/validation.md](docs/validation.md#31-two-point-resolution-sparrow-study).
 
 Parameter ablation after Perrot 2021 ([docs/ablation.md](docs/ablation.md)) checks the delays and
 looks for the best settings.
