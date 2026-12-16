@@ -1,7 +1,7 @@
 // usbf: command-line front end.
 //
 //   usbf simulate --phantom points|cyst --out data.h5 [--mode pw|pa] [--angles -10:2:10] [--snr 20]
-//   usbf run --in data.h5 --out results/<name> [--methods das,das_cf,...,fkmig] [--fnum 1.5] [--apod hann] [--dr 60]
+//   usbf run --in data.h5 --out results/<name> [--methods das,das_cf,...,fkmig,fkmig_apod] [--fnum 1.5] [--apod hann] [--dr 60]
 //   usbf noise --in data.h5 --out noise.csv [--snr inf,30,20,10,0,-10] [--seeds 3] [--methods ...]
 //                                                      AWGN robustness sweep, one CSV row per run
 //   usbf sparrow --out sparrow.csv [--z 27.5e-3] [--methods all] [--tol 1e-6] [--dphase 0] [--snr inf] [--seed 1]
@@ -161,11 +161,13 @@ int cmd_run(const Args& a) {
               << " elements\n";
     for (std::size_t m = 0; m < methods.size(); ++m) {
         // "fkmig" is not a channel combiner: Stolt's f-k migration replaces the delay engine.
-        const bool fk = methods[m] == "fkmig";
+        // "fkmig_apod" adds the Hann receive-angle window of the same f-number as DAS (--fnum).
+        const bool fk = methods[m] == "fkmig" || methods[m] == "fkmig_apod";
         const auto comb = make_combiner(fk ? "das" : methods[m]);
         const auto t0 = std::chrono::steady_clock::now();
         FkParams fp;
         fp.c = bp.c;
+        if (methods[m] == "fkmig_apod") fp.f_number = bp.f_number;
         const Image rf = fk ? fk_migrate(acq, grid, fp) : beamform(acq, grid, *comb, bp);
         const double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
         Image env = fk ? envelope(rf) : detect(rf, *comb);

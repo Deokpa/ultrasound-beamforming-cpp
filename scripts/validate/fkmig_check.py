@@ -20,7 +20,7 @@ from scipy.signal import hilbert
 from das_check import fwhm, load
 
 
-def fk_numpy(d, xs, zs, pitch):
+def fk_numpy(d, xs, zs, pitch, fnum=0.0):
     rf, ex, c, fs = d["rf"].astype(np.float64), d["elem_x"], d["c"], d["fs"]
     ntx, ne, ns = rf.shape
     nt = 1 << int(np.ceil(np.log2(2 * ns)))
@@ -47,7 +47,12 @@ def fk_numpy(d, xs, zs, pitch):
             fkz = v * np.sqrt(kx[j] ** 2 + kz ** 2)
             val = np.interp(fkz, f, S[j].real, right=0) + 1j * np.interp(fkz, f, S[j].imag, right=0)
             jac = np.divide(f, fkz, out=np.zeros_like(f), where=fkz > 0)
-            M[j, : len(f)] = 2 * val * jac * (f > 0)
+            w = np.ones_like(f)
+            if fnum > 0:  # Hann receive-angle window: phi = 2 atan(kx c / 2f) - theta, u = 2 f# tan(phi)
+                phi = 2 * np.arctan(np.divide(kx[j] * c, 2 * f, out=np.zeros_like(f), where=f > 0)) - th
+                u = 2 * fnum * np.tan(phi)
+                w = np.where((np.abs(phi) < np.pi / 2) & (np.abs(u) <= 1), np.cos(np.pi / 2 * u) ** 2, 0.0)
+            M[j, : len(f)] = 2 * val * jac * w * (f > 0)
         m = np.fft.ifft(M, axis=1)[:, :nrow]              # [kx, z], analytic in z
         m *= np.exp(2j * np.pi * kx[:, None] * gamma * zt[None, :nrow])
         # exact inverse DFT along x at the image columns (x measured from the first element)
@@ -64,17 +69,19 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--data", default="data/fieldii_points.h5")
     ap.add_argument("--images", default="results/fieldii_points/images.h5")
+    ap.add_argument("--method", default="fkmig", help="fkmig, or fkmig_apod (then give --fnum)")
+    ap.add_argument("--fnum", type=float, default=0.0)
     a = ap.parse_args()
     d = load(a.data)
     pitch = float(np.ravel(h5py.File(a.data, "r")["pitch"][()])[0])
     img = h5py.File(a.images, "r")
     gx, gz = img["x"][()], img["z"][()]
-    cpp = img["fkmig/env"][()].astype(float)
+    cpp = img[a.method + "/env"][()].astype(float)
     das = img["das/env"][()].astype(float) if "das" in img else None
     # The C++ image keeps the real part and its envelope comes from a Hilbert transform along z
     # (usbf run), so the same is done here. The modulus of the analytic f-k image itself differs
     # from that by up to about -31 dB near the wires (printed below).
-    analytic = fk_numpy(d, gx, gz, pitch)
+    analytic = fk_numpy(d, gx, gz, pitch, a.fnum)
     npy = np.abs(hilbert(analytic.real, axis=1))
     alt = np.abs(analytic)
     lat_c, lat_n, diffs, diffs_alt, dpos, dpos_das = [], [], [], [], [], []

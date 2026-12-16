@@ -85,14 +85,56 @@ Steps 1–3 and 5–7 are FFTs, parallelised with OpenMP over channels, kx and d
 * **Contrast is lower than DAS** (CNR 2.58 vs 3.04, SBR roughly halved). The image has no receive
   apodization, and the part of the aperture that adds incoherently raises the side lobes.
 * **Comparison with Garcia et al.:** their abstract reports "comparable or better" CNR and lateral
-  resolution than DAS. We find better resolution than DAS at f# 1.5 but lower CNR, and worse
-  results than full-aperture DAS. The conditions differ. Their DAS settings (f-number,
-  apodization) and their data are not reproduced here. Our Field II elements have a finite width
-  (directivity), which f-k migration does not model. We have not reproduced their figures, so this
-  stays an open difference.
+  resolution than DAS. Without apodization we find better resolution than DAS at f# 1.5 but lower
+  CNR. Section 5 shows that most of that CNR gap is the missing apodization. At the same f-number
+  and window, f-k is comparable to DAS, which agrees with the paper.
 * **Speed:** with a textbook radix-2 FFT, f-k takes 0.71 s against 0.29 s for the AVX2 DAS (v3)
   on the same grid. It is as fast as full-aperture DAS (0.70 s). The f-k cost does not grow with
   the number of pixels or the aperture: it is a fixed number of FFTs per transmit. DAS cost scales
   with pixels × aperture elements. With `time_pad 1` (no 2× zero-padding in t), f-k takes 0.44 s
   at almost the same FWHM (0.525 mm). The default keeps the padding for a finer Stolt
   interpolation.
+
+## 5. Receive-angle apodization: where the CNR gap comes from
+
+f-k migration has no per-pixel aperture, but each plane-wave component of the migrated image
+corresponds to one receive direction. For a transmit at θ, a component with wavenumbers
+(k_x, k_z = 2f/c) was received at φ = 2·atan(k_x/k_z) − θ, because
+k_x/k_z = (sin θ + sin φ)/(cos θ + cos φ) = tan((θ + φ)/2). DAS gives the element at x + z·tan φ
+the Hann weight cos²(π/2 · 2f#·tan φ). `FkParams::f_number` applies the same weight to the
+spectrum during the Stolt mapping, so f-k and DAS can be compared at the same aperture.
+
+* **Command:** `usbf run --methods fkmig_apod --fnum F`.
+* **Checks:**
+  * Unit test `FkMigration.AngularApodizationMatchesTheDasAperture`: lateral FWHM within 10 % of
+    DAS, 1.2× wider than unapodized f-k.
+  * The NumPy check (`fkmig_check.py --method fkmig_apod --fnum 1.5`) gives FWHM 0.832 vs 0.828 mm
+    and −47 dB difference.
+* **Data:** [results/fkmig_apod.csv](results/fkmig_apod.csv), reproduced with
+  `scripts/fkmig_apod.sh`.
+
+| f# | Method | Lateral FWHM (mm) | SBR | CNR | gCNR |
+|---|---|---|---|---|---|
+| 1.5 | DAS | 0.861 | 106 | 3.04 | 0.962 |
+| 1.5 | f-k, apodized | 0.832 | 138 | 2.93 | 0.960 |
+| 1.0 | DAS | 0.688 | 164 | 3.38 | 0.973 |
+| 1.0 | f-k, apodized | 0.691 | 184 | 3.07 | 0.969 |
+| 0.7 | DAS | 0.555 | 199 | 3.61 | 0.977 |
+| 0.7 | f-k, apodized | 0.605 | 160 | 3.08 | 0.969 |
+| – | f-k, full aperture (section 4) | 0.518 | 57 | 2.58 | 0.943 |
+
+* **Most of the gap was apodization.** At f# 1.5:
+  * the CNR difference to DAS shrinks from 0.46 to 0.11;
+  * gCNR is the same (0.960 vs 0.962);
+  * resolution matches (0.83 vs 0.86 mm);
+  * SBR is 30 % higher than DAS.
+
+  This is the "comparable" result of Garcia et al.
+* **The rest grows with the aperture, as the ERM analysis predicts.**
+  * At f# 1.0 the resolution still matches DAS, but CNR trails by 0.31.
+  * At f# 0.7 f-k is 9 % wider and its CNR stops improving (3.08 against 3.61 for DAS). The
+    widest receive angles (36° at f# 0.7) add incoherently under the exploding-reflector
+    approximation (section 1).
+  * f-k therefore matches DAS up to about f# 1, and DAS is better at wider apertures.
+* **No extra cost:** the window adds one multiply per spectral sample (0.72–0.84 s against
+  0.65–0.71 s without it in the same runs).

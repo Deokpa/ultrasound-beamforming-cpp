@@ -168,8 +168,9 @@ delays:
   optimised DAS, with the default 2× zero padding in time and along the array and 4× lateral upsampling.
 * **Results here:** lateral FWHM 0.52 mm, wires within 18 µm of the DAS peaks, CNR 2.58.
 * **Limit:** the exploding-reflector approximation loses coherence at wide apertures (beyond
-  about f# 1). That is why the CNR stays below DAS, unlike the paper's claim (open item).
-  [fkmig.md](fkmig.md)
+  about f# 1). Without apodization its CNR is below DAS (2.58). With a Hann window on the receive
+  angle in the f-k spectrum, matched to the DAS f-number, it is comparable to DAS (CNR 2.93 vs 3.04
+  at f# 1.5). [fkmig.md](fkmig.md)
 
 ## 8. Which one to use
 
