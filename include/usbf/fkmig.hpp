@@ -24,6 +24,12 @@ struct FkParams {
     std::size_t time_pad = 2;  // FFT length >= time_pad * n_samp (power of two)
     std::size_t x_pad = 2;     // FFT length >= x_pad * n_elem (power of two), avoids lateral wrap-around
     std::size_t x_upsample = 4; // output lateral sampling = pitch / x_upsample before interpolation to the grid
+    // Receive-angle apodization in the migrated (kx, kz) spectrum, the f-k counterpart of DAS's
+    // f-number aperture: a plane-wave component of the image with wavenumbers (kx, kz = 2f/c) after
+    // a transmit at theta was received at phi = 2 atan(kx / kz) - theta, and gets the Hann weight
+    // cos^2(pi/2 * 2 f# tan phi) for |2 f# tan phi| <= 1 (0 outside) - the weight DAS gives the
+    // element at x + z tan phi. 0 = no apodization (full aperture, Garcia et al.).
+    double f_number = 0.0;
 };
 
 // Plane-wave acquisitions only (uniform element pitch). Returns the compounded beamformed RF on

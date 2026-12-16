@@ -17,7 +17,7 @@ follows Perrot et al., *"So you think you can DAS?"* (Ultrasonics 2021).
   * Every combiner is re-implemented independently in NumPy from its paper. Lateral FWHM agrees
     with C++ within 0.003 mm.
   * DAS matches first-principles resolution.
-  * Where the results differ from a paper (MV two-point resolution, f-k CNR, the JCF gCNR gain),
+  * Where the results differ from a paper (MV two-point resolution, the JCF gCNR gain),
     the difference is listed as an open item, not hidden. See [validation.md](docs/validation.md).
 * **Measured speed-ups.** DAS runs 8.3× faster than the naive v0 engine: 48 ms per 128 × 1024
   frame on 4 cores. The steps are delay tables, cache tiling and AVX2 gathers. OpenMP scales
@@ -118,6 +118,10 @@ NumPy implementation ([docs/fkmig.md](docs/fkmig.md)).
   −40 dB.
 * **Resolution:** lateral FWHM is 0.52 mm, between DAS at f# 1.5 (0.86 mm) and full-aperture DAS
   (0.37 mm). The exploding-reflector approximation loses coherence beyond about f# 1.
+* **Contrast:** without apodization its CNR is below DAS (2.58 vs 3.04). A Hann window on the
+  receive angle in the f-k spectrum, matched to the DAS f-number, closes most of the gap (2.93 vs
+  3.04, gCNR 0.960 vs 0.962 at f# 1.5): f-k is comparable to DAS up to about f# 1, as Garcia et
+  al. report, and falls behind at wider apertures.
 
 ## Optimization roadmap
 
@@ -270,7 +274,7 @@ Two-point resolution and parameter ablation: `./build/usbf sparrow --out sparrow
 `./build/usbf ablation --points data/fieldii_points.h5 --cyst data/fieldii_cyst.h5 --out ablation.csv`
 ([docs/validation.md](docs/validation.md), [docs/ablation.md](docs/ablation.md)).
 
-Options of `usbf run`: `--methods das,das_cf,...|all` (plus `fkmig`), `--apod hann|boxcar|tukey`, `--fnum 1.5`, `--c 1540` (beamforming
+Options of `usbf run`: `--methods das,das_cf,...|all` (plus `fkmig`, `fkmig_apod`), `--apod hann|boxcar|tukey`, `--fnum 1.5`, `--c 1540` (beamforming
 speed of sound), `--dx`, `--dz`, `--zmin`, `--zmax`, `--dr 60`.
 
 ## Layout

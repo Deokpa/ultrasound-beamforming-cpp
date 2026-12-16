@@ -83,7 +83,15 @@ Image fk_migrate(const Acquisition& acq, const Grid& grid, const FkParams& p) {
                 if (i0 + 1 >= nf) continue;
                 const double w = idx - static_cast<double>(i0);
                 const cd val = (1.0 - w) * fx[i0 * nxf + j] + w * fx[(i0 + 1) * nxf + j];
-                buf[k] = 2.0 * val * (f / fkz);  // x2: one-sided spectrum -> analytic signal
+                double apod = 1.0;
+                if (p.f_number > 0.0) {
+                    const double phi = 2.0 * std::atan(kx * c / (2.0 * f)) - th;
+                    const double u = 2.0 * p.f_number * std::tan(phi);
+                    if (std::abs(phi) >= 0.5 * std::numbers::pi || std::abs(u) > 1.0) continue;
+                    const double cw = std::cos(0.5 * std::numbers::pi * u);
+                    apod = cw * cw;
+                }
+                buf[k] = 2.0 * apod * val * (f / fkz);  // x2: one-sided spectrum -> analytic signal
             }
             fft(buf, true);
             for (std::size_t iz = 0; iz < nrow; ++iz)
