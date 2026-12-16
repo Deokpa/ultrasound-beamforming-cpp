@@ -79,7 +79,7 @@ table's contrast and CNR use the 60 dB log-compressed image.
 * **gCNR:** the paper reports a clear gCNR gain over DAS and over other coherence weights, on a
   phantom and in vivo, with 45–75 angles over ±10–24°. On this clean simulation (11 angles over
   ±10°, no aberration, anechoic cysts where DAS already reaches 0.96) there is essentially none
-  (+0.003 to +0.006). Whether the gain appears with clutter, aberration or more angles is an open
+  (+0.003 to +0.006). More angles are tested below; clutter and aberration remain an open
   item in [validation.md](validation.md).
 * **Noise:** the noise floor around point targets is the lowest of all methods (−112 dB clean
   and −74 dB at −10 dB channel SNR; DAS −70 and −39 dB), but the cyst gCNR falls
@@ -87,6 +87,52 @@ table's contrast and CNR use the 60 dB log-compressed image.
   (−10.9 dB). Suppressing empty regions and separating speckle from a noisy cyst are different
   things: JCF does the first very well and the second worse than DAS here. Details:
   [noise.md](noise.md).
+
+## More transmit angles (built-in simulator)
+
+The paper used 45–75 angles over ±10–24°, while the Field II data above have 11 over ±10°. To see
+whether the number or span of angles explains the missing gCNR gain, the built-in simulator's cyst
+phantom (two 3 mm anechoic cysts at 15 and 30 mm in speckle) was run with four angle sets. Each
+set was beamformed clean and with channel noise at 0 and −10 dB, using two noise seeds per level.
+Reproduce with `scripts/jcf_angles.sh` (about 10 minutes); data:
+[results/jcf_angles.csv](results/jcf_angles.csv).
+
+Cyst gCNR (mean of both cysts):
+
+| Angles | SNR | DAS | CF | PCF | JCF | JCF − DAS |
+|---|---|---|---|---|---|---|
+| 11 over ±10° | clean | 0.849 | 0.840 | 0.813 | 0.840 | −0.009 |
+| 45 over ±10° | clean | 0.897 | 0.907 | 0.884 | 0.897 | 0.000 |
+| 11 over ±24° | clean | 0.819 | 0.729 | 0.760 | **0.844** | +0.025 |
+| 75 over ±24° | clean | 0.907 | 0.879 | 0.872 | **0.920** | +0.013 |
+| 11 over ±10° | 0 dB | 0.606 | **0.696** | 0.621 | 0.555 | −0.051 |
+| 45 over ±10° | 0 dB | 0.761 | **0.792** | 0.754 | 0.763 | +0.002 |
+| 11 over ±24° | 0 dB | 0.446 | **0.601** | 0.495 | 0.502 | +0.056 |
+| 75 over ±24° | 0 dB | 0.682 | **0.726** | 0.699 | 0.717 | +0.035 |
+| 11 over ±10° | −10 dB | 0.310 | **0.377** | 0.330 | 0.283 | −0.027 |
+| 75 over ±24° | −10 dB | 0.430 | **0.504** | 0.475 | 0.426 | −0.004 |
+
+The built-in simulator gives lower absolute gCNR than Field II (DAS 0.85 against 0.96 for the
+same 11 angles), so only compare values within this table.
+
+* **A wide angle span helps JCF relative to the other coherence weights.** Over ±24°, CF and PCF
+  lose 0.03–0.09 gCNR against DAS on clean data, while JCF gains 0.01–0.03. This matches the
+  paper's statement that other coherence weights do not raise gCNR but JCF does. A likely reason,
+  not tested here: at wide angles each transmit sees the speckle differently. A receive-only
+  factor computed after compounding then reads that as incoherence and darkens the speckle, while
+  JCF's transmit term weighs it per angle.
+* **The gain over DAS stays small.** JCF − DAS is at most +0.056 (11 angles over ±24°, 0 dB), and
+  it is zero or negative with ±10° spans and at −10 dB. The paper describes a clear gain. That
+  part is still not reproduced.
+* **Under noise CF is better in every set-up** (0.03–0.10 above JCF at 0 and −10 dB).
+* **What still differs from the paper:**
+  * There is no tissue clutter, aberration or motion here. The paper names exactly these as what
+    JCF suppresses.
+  * Simulated speckle around an anechoic cyst is a nearly ideal case for DAS.
+  * The paper reads gCNR off gamma-matched display images. gCNR itself does not change under
+    gamma, but the regions they chose are not known.
+  * Testing the claim would need data with clutter: PICMUS in vivo, or a simulation with an
+    aberrating layer.
 
 ## gCNR estimator fix found on the way
 

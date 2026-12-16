@@ -143,7 +143,7 @@ Deliberate deviations from the papers:
 | SLSC under channel noise | Lediju 2011: B-mode CNR unchanged, SLSC CNR 1.2 → 2.2 with noise 10 dB below the signal | SLSC keeps gCNR 1.00 to 0 dB SNR, DAS falls to 0.84 | Yes |
 | SLSC on point targets | Lediju 2011: points "largely absent", low conspicuity | Point FWHM 2.3× DAS, SBR lower than DAS | Yes (same mechanism: coherence is amplitude-independent) |
 | GCF cyst CNR | Li & Li 2003, M0 = 1–2: CNR +16 to +41 % (simulation and phantom, with and without phase aberration; conference version, IUS 2002) | 3.04 → 3.59 (+18 %), contrast −27.3 → −36.7 dB | Yes (same range; no aberration here) |
-| JCF gCNR | Khetan & Mertz 2025: gCNR rises clearly with α, other coherence weights do not raise it (phantom and in vivo, 45–75 angles over ±10–24°; values only in their figures) | gCNR 0.962 → 0.965 (α = 2), 0.968 (α = 0.5 and 1); clean 11-angle simulation | Not reproduced (no gain on clean data; open) |
+| JCF gCNR | Khetan & Mertz 2025: gCNR rises clearly with α, other coherence weights do not raise it (phantom and in vivo, 45–75 angles over ±10–24°; values only in their figures) | Field II 11 angles: 0.962 → 0.965. Built-in simulator, 75 angles over ±24°: DAS 0.907, CF 0.879, JCF 0.920 (clean); 0.682 / 0.726 / 0.717 at 0 dB | Partly: over wide spans JCF is the only coherence weight that does not lose gCNR; the clear gain over DAS is not reproduced (open) |
 | JCF resolution | Khetan & Mertz 2025: peak widths similar to DAS | Lateral FWHM 0.86 → 0.49 mm, axial 0.24 → 0.19 mm, SBR 106 → 21 000 | Different: narrower here |
 | PCF side lobes and beam width | Camacho 2009: grating and side lobes suppressed, narrower beam | FWHM 0.86 → 0.48 mm, SBR 106 → 653, CNR kept (3.04 → 2.98) | Same direction (their numbers not re-checked) |
 | MV main lobe | Synnevåg 2007: much narrower than DAS; speckle needs temporal averaging | 0.86 → 0.22 mm; gCNR 0.76 without averaging | Yes (qualitative; their numbers not re-checked here) |
@@ -291,7 +291,7 @@ Separation (mm) at which the dip reaches 19 %:
 | Two-point resolution at other depths, with noise, and with non-coherent targets | Done (§3.1): depth and noise do not change the ranking; relative target phase changes the amplitude methods' results 2.7–8×; MV's result at 90°/180° is unverified | Photoacoustic source model of Prakash et al. (PA mode, k-Wave) to test the phase explanation |
 | Photoacoustic mode on Prakash's geometry (L7-4, 27.5 mm, k-Wave) | Planned | k-Wave run on a PC with MATLAB |
 | Stolt f-k migration (Garcia 2013) vs DAS, independent NumPy implementation | Done, [fkmig.md](fkmig.md): NumPy vs C++ −40 dB, peaks within 18 µm of DAS; CNR below DAS, unlike the paper's abstract (open) | Garcia's data or settings to reproduce their figures |
-| JCF gCNR gain (Khetan & Mertz 2025) | Not reproduced on clean Field II data, [jcf.md](jcf.md) | Data with clutter or aberration and more angles (e.g. PICMUS in vivo, or a Field II run with 75 angles over ±24°) |
+| JCF gCNR gain (Khetan & Mertz 2025) | More angles tested, [jcf.md](jcf.md#more-transmit-angles-built-in-simulator): at most +0.056 over DAS, CF better under noise; the paper's clear gain is not reproduced | Data with clutter or aberration (PICMUS in vivo, or a simulated aberrating layer) |
 | f-number and speed-of-sound ablation (Perrot 2021) | Done, [ablation.md](ablation.md): best c = simulated 1540 m/s for DAS, CF and MV; f-number optimum depends on the method | – |
 
 ## References
