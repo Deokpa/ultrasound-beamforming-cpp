@@ -283,11 +283,81 @@ Separation (mm) at which the dip reaches 19 %:
   explain a different ranking. Testing that would need Prakash's photoacoustic source model (open
   item).
 
+### 3.2 PICMUS simulation benchmark
+
+PICMUS (Liebgott et al. 2016) is the standard plane-wave benchmark: an L11-4v-like probe (128
+elements, 0.3 mm pitch, 5.208 MHz), 75 plane waves from −16° to 16°, simulated with Field II by
+the challenge organisers. It is an independent data set: different probe, angles, sampling
+(20.832 MHz) and simulator settings from the Field II data used elsewhere on this page.
+
+```bash
+# PICMUS_simulation_resolution_distortion.uff and PICMUS_simulation_contrast_speckle.uff
+# from the USTB dataset list, in data/picmus/ (not committed)
+scripts/picmus.sh     # converts 1, 11 and 75 transmits, runs DAS and all methods -> docs/results/picmus.csv
+```
+
+`scripts/picmus_to_h5.py` converts the USTB UFF file. USTB starts the clock when a plane wave
+crosses the origin, while usbf starts it when the first element fires. The converter therefore sets
+t0 = initial_time + L/2·|sin θ|/c. The files hold no target list. The point grid (5 mm steps) and
+the cysts (x = −12, 0, 12 mm; z = 18, 30, 42 mm; r ≈ 3.5 mm from the intensity profile) were read
+off the USTB reference image stored in the same file. They only place the measurement windows.
+
+**Delays.**
+
+* **Lateral position:** the 20 point targets peak within 0.04 mm of the 5 mm grid laterally
+  (75 transmits).
+* **Axial position:** every target sits 0.18–0.21 mm deeper than its nominal depth. The USTB image
+  in the file shows the same shift (0.15–0.23 mm), so the shift is in the data: the pulse delay is
+  not removed in PICMUS. It is not a delay error of this code.
+* **Image agreement:** the 75-transmit DAS image correlates with the stored USTB image at 0.97 (dB
+  images over 60 dB). USTB's exact settings for that image are not stored.
+
+**DAS against published PICMUS values.** The published DAS reference uses f# 1.75 and no receive
+apodization, and the first rows below use the same settings.
+
+| Transmits | Lateral FWHM [mm] | Axial FWHM [mm] | Published DAS (lateral / axial) | CNR | gCNR |
+|---|---|---|---|---|---|
+| 1 | 0.76 | 0.41 | 0.74 / 0.40 [iMAP]; 0.82 / 0.40 [ICA] | 2.03 | 0.88 |
+| 11 | 0.54 | 0.42 | – | 2.85 | 0.96 |
+| 75 | 0.56 | 0.42 | 0.56 / 0.40 [ICA] | 4.91 | 0.997 |
+
+* **Resolution:** DAS reproduces the published resolution within 0.02 mm laterally and 0.02 mm
+  axially. The 1-transmit lateral value lies between the two published ones.
+* **Contrast:** the published CNR values use other definitions (2.57 dB at 1 transmit [iMAP];
+  9.95 → 15.55 from 1 to 75 transmits [ICA]). Only the trend compares: contrast rises steeply with
+  compounding, here CNR 2.03 → 4.91 and gCNR 0.88 → 0.997.
+* **Lateral FWHM:** 11 transmits are already as narrow as 75 (0.54 vs 0.56 mm), because they span
+  the same ±16°. The extra transmits improve clutter and contrast (SBR 147 → 233, CNR 2.85 → 4.91),
+  not the main lobe.
+
+**All methods, 75 transmits, this repository's defaults (Hann, f# 1.5):**
+[docs/results/picmus.csv](results/picmus.csv). The rankings found on the Field II data hold on
+PICMUS:
+
+* **Resolution:**
+  * MV and EIGMV are sharpest (lateral 0.20 mm against 0.63 for DAS).
+  * The coherence factors narrow the main lobe: JCF 0.37, PCF 0.41, SCF 0.42 and CF 0.54 mm.
+  * SLSC widens it (1.40 mm).
+* **Contrast:**
+  * SLSC has the highest CNR (12.9).
+  * GCF is the only amplitude method that raises DAS's CNR (5.27 vs 5.15), as on the Field II
+    data (+18 % there, +2 % here).
+  * MV without temporal averaging loses CNR (1.53), as on the Field II data.
+  * gCNR saturates near 1 for most methods, because 75 transmits leave little clutter in a noise-free
+    simulation.
+* **Unfiltered DMAS:** it has the axial artefacts known from the Field II data: axial FWHM 0.06 mm
+  and gCNR 0.72.
+
+[iMAP] R. Chernyakova et al., "iMAP Beamforming for High Quality High Frame Rate Imaging",
+arXiv:1806.03526, Table I (PICMUS simulation, 1 transmit; f# 1.75, no receive apodization).
+[ICA] "Plane-Wave Ultrasound Beamforming Through Independent Component Analysis",
+arXiv:2012.00151, Table I (PICMUS simulation, 1 and 75 transmits; the table states no units).
+
 ## 4. Open items
 
 | Check | Status | What it needs |
 |---|---|---|
-| PICMUS benchmark data (in-silico resolution and contrast phantoms) with published DAS reference values | Not run: the PICMUS servers (creatis.insa-lyon.fr, ustb.no) are not reachable from the CI/cloud environment | The two simulation HDF5 files downloaded once on a PC and provided to the repository (not committed) |
+| PICMUS benchmark data (in-silico resolution and contrast phantoms) with published DAS reference values | Done (§3.2): DAS lateral/axial FWHM 0.76/0.41 mm at 1 transmit and 0.56/0.42 mm at 75, against published 0.74–0.82/0.40 and 0.56/0.40; peaks within 0.04 mm laterally; method rankings as on the Field II data | PICMUS experimental and in vivo data (not tried yet) |
 | Two-point resolution at other depths, with noise, and with non-coherent targets | Done (§3.1): depth and noise do not change the ranking; relative target phase changes the amplitude methods' results 2.7–8×; MV's result at 90°/180° is unverified | Photoacoustic source model of Prakash et al. (PA mode, k-Wave) to test the phase explanation |
 | Photoacoustic mode on Prakash's geometry (L7-4, 27.5 mm, k-Wave) | Planned | k-Wave run on a PC with MATLAB |
 | Stolt f-k migration (Garcia 2013) vs DAS, independent NumPy implementation | Done, [fkmig.md](fkmig.md): NumPy vs C++ −40 dB, peaks within 18 µm of DAS. The CNR gap was mostly missing apodization: with the same Hann f# 1.5 window, CNR 2.93 vs 3.04 and gCNR 0.960 vs 0.962, comparable as in the paper; beyond f# ~1 the ERM approximation leaves f-k behind DAS | – |
@@ -296,6 +366,9 @@ Separation (mm) at which the dip reaches 19 %:
 
 ## References
 
+* H. Liebgott, A. Rodriguez-Molares, F. Cervenansky, J. A. Jensen, O. Bernard, "Plane-Wave Imaging
+  Challenge in Medical Ultrasound", *2016 IEEE International Ultrasonics Symposium (IUS)*, 1–4,
+  doi:10.1109/ULTSYM.2016.7728908.
 * G. Matrone, A. S. Savoia, G. Caliano, G. Magenes, *IEEE Trans. Med. Imaging* 34(4), 940–949
   (2015), doi:10.1109/TMI.2014.2371235.
 * M. A. Lediju, G. E. Trahey, B. C. Byram, J. J. Dahl, *IEEE TUFFC* 58(7), 1377–1388 (2011),

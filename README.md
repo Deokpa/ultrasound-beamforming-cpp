@@ -93,6 +93,14 @@ predictions: axial FWHM 0.223 mm vs a raw pulse width of 0.226 mm, and lateral 0
 0.93 mm from the effective aperture. The relative effects agree with Matrone 2015 (F-DMAS),
 Lediju 2011 (SLSC) and the SBR and noise rankings of Prakash 2024.
 
+On the PICMUS benchmark (Liebgott et al. 2016; independent Field II data from the challenge, 75
+plane waves over ±16°), DAS with the challenge's reference settings (f# 1.75, no apodization)
+reproduces the published resolution. Lateral/axial FWHM is 0.76/0.41 mm with 1 transmit
+(published 0.74–0.82/0.40) and 0.56/0.42 mm with 75 (published 0.56/0.40). The targets lie within
+0.04 mm of their lateral positions, and the method rankings found on our Field II data hold
+([docs/validation.md](docs/validation.md#32-picmus-simulation-benchmark), `scripts/picmus.sh`;
+the PICMUS files are not redistributed).
+
 Prakash's two-point (Sparrow) test, repeated here, shows that single-point FWHM overstates MV's
 resolution by a factor of 2.2: two targets are separated at 0.33 mm, against 0.15 mm FWHM. MV is
 still the best method here (DAS 0.75 mm), while Prakash ranks DAS above MV. Repeating the test at
@@ -362,6 +370,9 @@ code (`src/combiners.cpp`) refer to Table 1 / Section 2.3 of [1].
 19. N. Khetan, J. Mertz, "Plane-wave compounding with adaptive joint coherence factor weighting,"
    *Ultrasonics* 149, 107573 (2025); preprint arXiv:2404.12533.
    [doi:10.48550/arXiv.2404.12533](https://doi.org/10.48550/arXiv.2404.12533) — JCF.
+20. H. Liebgott, A. Rodriguez-Molares, F. Cervenansky, J. A. Jensen, O. Bernard, "Plane-Wave Imaging
+   Challenge in Medical Ultrasound," *2016 IEEE International Ultrasonics Symposium (IUS)*, 1–4.
+   [doi:10.1109/ULTSYM.2016.7728908](https://doi.org/10.1109/ULTSYM.2016.7728908) — PICMUS benchmark data.
 
 The papers are cited, not redistributed: no PDF, figure or text from them is included in this
 repository. All figures here are produced by this code.
