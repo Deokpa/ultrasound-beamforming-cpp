@@ -9,6 +9,7 @@
 //   usbf ablation --points p.h5 --cyst c.h5 --out ablation.csv [--methods das] [--apods hann,boxcar]
 //                 [--fnums 0.5:0.1:3.0] [--cs 1460:10:1620] [--width 0.25e-3]
 //                                                      f-number / speed-of-sound sweep (Perrot 2021)
+//   usbf gpu --in data.h5 [--out gpu.csv] [--reps 20]  CUDA DAS (FP32/FP16) vs the CPU DAS: time, error
 //   usbf fixedpoint --in data.h5 [--out table.md]      bit-width sweep of the fixed-point DAS
 //   usbf export-vectors --out dir                      FPGA test vectors for a small synthetic case
 //   usbf bmode --in data.h5 --out img.pgm [--method das] [--tgc-alpha 0.5] [--tgc 10:0,30:6]
@@ -20,6 +21,7 @@
 // <out>/images.h5 and <out>/metrics.json.
 #include "usbf/beamform.hpp"
 #include "usbf/fkmig.hpp"
+#include "usbf/gpu.hpp"
 #include "usbf/bmode.hpp"
 #include "usbf/doppler.hpp"
 #include "usbf/fixed_point.hpp"
@@ -127,6 +129,21 @@ std::string json_num(double v) {
     return o.str();
 }
 
+// Grid of `run` and `gpu`: full aperture, lambda/3 laterally and lambda/16 axially: the two-way RF has
+// an axial period of lambda/2 and the DMAS output (2 f0) of lambda/4, so both must be sampled well above
+// Nyquist.
+Grid run_grid(const Acquisition& acq, const Args& a) {
+    const double lambda = acq.wavelength();
+    double z_max = 0.0;
+    for (double z : acq.point_z) z_max = std::max(z_max, z + 5e-3);
+    for (std::size_t i = 0; i < acq.cyst_z.size(); ++i) z_max = std::max(z_max, acq.cyst_z[i] + 2.5 * acq.cyst_r[i]);
+    if (z_max == 0.0) z_max = 40e-3;
+    const double half = 0.5 * acq.aperture_length();
+    return Grid::uniform(-half, half, std::stod(get(a, "dx", std::to_string(lambda / 3))),
+                         std::stod(get(a, "zmin", "5e-3")), std::stod(get(a, "zmax", std::to_string(z_max))),
+                         std::stod(get(a, "dz", std::to_string(lambda / 16))));
+}
+
 int cmd_run(const Args& a) {
     const Acquisition acq = io::read_acquisition(get(a, "in", "data.h5"));
     const std::filesystem::path out = get(a, "out", "results/run");
@@ -137,18 +154,7 @@ int cmd_run(const Args& a) {
     if (a.count("apod")) bp.apod = a.at("apod") == "boxcar" ? Apodization::Boxcar : a.at("apod") == "tukey" ? Apodization::Tukey50 : Apodization::Hann;
     if (a.count("c")) bp.c = std::stod(a.at("c"));
     const double dr = std::stod(get(a, "dr", "60"));
-    const double lambda = acq.wavelength();
-
-    // Grid: full aperture, lambda/3 laterally and lambda/16 axially: the two-way RF has an axial period of
-    // lambda/2 and the DMAS output (2 f0) of lambda/4, so both must be sampled well above Nyquist.
-    double z_max = 0.0;
-    for (double z : acq.point_z) z_max = std::max(z_max, z + 5e-3);
-    for (std::size_t i = 0; i < acq.cyst_z.size(); ++i) z_max = std::max(z_max, acq.cyst_z[i] + 2.5 * acq.cyst_r[i]);
-    if (z_max == 0.0) z_max = 40e-3;
-    const double half = 0.5 * acq.aperture_length();
-    const Grid grid = Grid::uniform(-half, half, std::stod(get(a, "dx", std::to_string(lambda / 3))),
-                                    std::stod(get(a, "zmin", "5e-3")), std::stod(get(a, "zmax", std::to_string(z_max))),
-                                    std::stod(get(a, "dz", std::to_string(lambda / 16))));
+    const Grid grid = run_grid(acq, a);
 
     std::vector<std::string> methods = split(get(a, "methods", "das,das_cf,das_scf,pdas,fdmas"), ',');
     if (methods.size() == 1 && methods[0] == "all") methods = available_methods();
@@ -241,6 +247,69 @@ double mean_fwhm_mm(const Image& env, const Grid& grid, const Acquisition& acq) 
 // realisations), every method on the same grid. One CSV row per (method, SNR, seed).
 // SNR is relative to the mean power of all channel samples (see add_awgn), so it is a property of the
 // raw data, not of the image: beamforming gain differs between methods and that is what is measured.
+// GPU DAS against the CPU DAS (default v3 kernel) on the `run` grid: timing and the largest image
+// difference. Without a CUDA build or device it runs the kernel's host emulation, for the error only.
+int cmd_gpu(const Args& a) {
+    const Acquisition acq = io::read_acquisition(get(a, "in", "data.h5"));
+    const Grid grid = run_grid(acq, a);
+    const int reps = std::stoi(get(a, "reps", "20"));
+    BeamformParams bp;
+    bp.f_number = std::stod(get(a, "fnum", "1.5"));
+    const auto das = make_combiner("das");
+    auto median = [](std::vector<double> v) {
+        std::sort(v.begin(), v.end());
+        return v.empty() ? 0.0 : v[v.size() / 2];
+    };
+    // CPU reference and its time, same process and grid.
+    Image cpu;
+    std::vector<double> cpu_ms;
+    for (int r = 0; r < std::max(3, reps / 4); ++r) {
+        const auto t0 = std::chrono::steady_clock::now();
+        cpu = beamform(acq, grid, *das, bp);
+        cpu_ms.push_back(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
+    }
+    const double cpu_med = median(cpu_ms);
+    auto err_db = [&](const Image& img) {
+        float mx = 0.0f, diff = 0.0f;
+        for (std::size_t i = 0; i < cpu.data.size(); ++i) {
+            mx = std::max(mx, std::abs(cpu.data[i]));
+            diff = std::max(diff, std::abs(img.data[i] - cpu.data[i]));
+        }
+        return 20.0 * std::log10(std::max(diff, 1e-30f) / mx);
+    };
+    const bool gpu = gpu_available();
+    std::cout << "grid " << grid.nx() << " x " << grid.nz() << ", " << acq.n_tx << " tx, " << acq.n_elem
+              << " elements; device: " << gpu_device_name() << "\ncpu das (v3): " << cpu_med << " ms\n";
+    std::ostringstream csv;
+    csv << "device,storage,nx,nz,n_tx,n_elem,cpu_ms,upload_ms,kernel_ms_median,kernel_ms_min,device_mb,speedup,"
+           "max_err_db\n";
+    for (GpuStorage st : {GpuStorage::FP32, GpuStorage::FP16}) {
+        const char* name = st == GpuStorage::FP32 ? "fp32" : "fp16";
+        csv << '"' << (gpu ? gpu_device_name() : std::string("host emulation")) << "\"," << name << ',' << grid.nx()
+            << ',' << grid.nz() << ',' << acq.n_tx << ',' << acq.n_elem << ',' << cpu_med << ',';
+        if (gpu) {
+            const GpuRun run = beamform_das_gpu(acq, grid, bp, st, reps);
+            const double med = median(run.kernel_ms);
+            const double mn = *std::min_element(run.kernel_ms.begin(), run.kernel_ms.end());
+            const double e = err_db(run.rf);
+            csv << run.upload_ms << ',' << med << ',' << mn << ',' << run.device_mb << ',' << cpu_med / med << ',' << e
+                << '\n';
+            std::cout << name << ": kernel " << med << " ms (min " << mn << "), upload " << run.upload_ms << " ms, "
+                      << run.device_mb << " MB on the device, " << cpu_med / med << "x the CPU, max error " << e
+                      << " dB\n";
+        } else {
+            const double e = err_db(beamform_das_gpu_emulated(acq, grid, bp, st));
+            csv << ",,,,," << e << '\n';
+            std::cout << name << " (host emulation): max error " << e << " dB\n";
+        }
+    }
+    if (a.count("out")) {
+        std::ofstream(a.at("out")) << csv.str();
+        std::cout << "wrote " << a.at("out") << "\n";
+    }
+    return 0;
+}
+
 int cmd_noise(const Args& a) {
     const Acquisition clean = io::read_acquisition(get(a, "in", "data.h5"));
     const std::filesystem::path out = get(a, "out", "results/noise.csv");
@@ -760,7 +829,7 @@ int cmd_doppler(const Args& a) {
 
 int main(int argc, char** argv) {
     if (argc < 2) {
-        std::cerr << "usage: usbf simulate|run|bmode|doppler|noise|sparrow|ablation|fixedpoint|export-vectors [--options]\n";
+        std::cerr << "usage: usbf simulate|run|gpu|bmode|doppler|noise|sparrow|ablation|fixedpoint|export-vectors [--options]\n";
         return 2;
     }
     try {
@@ -768,6 +837,7 @@ int main(int argc, char** argv) {
         const Args a = parse(argc, argv, 2);
         if (cmd == "simulate") return cmd_simulate(a);
         if (cmd == "run") return cmd_run(a);
+        if (cmd == "gpu") return cmd_gpu(a);
         if (cmd == "bmode") return cmd_bmode(a);
         if (cmd == "doppler") return cmd_doppler(a);
         if (cmd == "fixedpoint") return cmd_fixedpoint(a);

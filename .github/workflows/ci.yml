@@ -33,6 +33,29 @@ jobs:
         if: matrix.build == 'Release'
         run: ./build/usbf_bench --benchmark_filter='envelope|beamform/das/' --benchmark_min_time=0.1s
 
+  cuda:
+    name: CUDA build (no GPU on the runner)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install dependencies
+        run: sudo apt-get update && sudo apt-get install -y libhdf5-dev libgtest-dev ninja-build
+      - name: Install nvcc (NVIDIA wheels, CUDA 13)
+        run: |
+          python3 -m venv "$RUNNER_TEMP/cu"
+          "$RUNNER_TEMP/cu/bin/pip" install -q "nvidia-cuda-nvcc>=13" "nvidia-cuda-runtime>=13" "nvidia-cuda-cccl>=13"
+          CU=$(echo "$RUNNER_TEMP"/cu/lib/python3*/site-packages/nvidia/cu13)
+          ln -sf libcudart.so.13 "$CU/lib/libcudart.so"
+          echo "CU=$CU" >> "$GITHUB_ENV"
+      - name: Configure
+        run: >
+          cmake -S . -B build -G Ninja -DUSBF_WITH_CUDA=ON -DUSBF_BUILD_BENCHMARKS=OFF
+          -DCMAKE_CUDA_COMPILER=$CU/bin/nvcc -DCUDAToolkit_ROOT=$CU
+      - name: Build
+        run: cmake --build build
+      - name: Test (the device test skips; the host emulation of the kernel runs)
+        run: ctest --test-dir build --output-on-failure
+
   pipeline:
     name: Synthetic end-to-end run
     needs: build-test
