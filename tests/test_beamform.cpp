@@ -636,6 +636,31 @@ TEST(Jcf, PerTransmitPathMatchesTheReferenceDelays) {
     EXPECT_LT(diff / mx, 1e-5f);
 }
 
+// The table path of beamform_per_transmit() (every kernel but V0Reference) must give the v0 loop's
+// image. The grid spans enough depth that each column ends with a wider aperture than the next
+// one starts with, which catches weights left over from the previous column; JCF is sensitive
+// to that because one stray channel changes its row and column weights.
+TEST(PerTransmit, TablesMatchTheV0Loop) {
+    const double x0 = 1e-3, z0 = 16e-3;
+    const Acquisition acq = simulate(point_phantom({x0}, {z0}), small_probe(Mode::PlaneWave));
+    const Grid g = Grid::uniform(-2e-3, 4e-3, 4e-5, 12e-3, 20e-3, 2e-5);
+    for (const double fnum : {1.5, 0.0}) {
+        BeamformParams fast, ref;
+        fast.f_number = ref.f_number = fnum;
+        ref.kernel = Kernel::V0Reference;
+        const auto comb = make_combiner("das_jcf");
+        const Image a = beamform(acq, g, *comb, fast);
+        const Image b = beamform(acq, g, *comb, ref);
+        float mx = 0.0f, diff = 0.0f;
+        for (std::size_t i = 0; i < a.data.size(); ++i) {
+            mx = std::max(mx, std::abs(b.data[i]));
+            diff = std::max(diff, std::abs(a.data[i] - b.data[i]));
+        }
+        ASSERT_GT(mx, 0.0f);
+        EXPECT_LT(diff / mx, 1e-5f) << "f# " << fnum;
+    }
+}
+
 // ---- Two-point resolution: physics of the Sparrow conditions (usbf sparrow --dphase, --z) ----
 
 namespace {

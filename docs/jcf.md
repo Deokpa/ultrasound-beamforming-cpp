@@ -28,17 +28,31 @@ B    = (1/MN) Σ_mn w_mn s_mn,        pixel value |B|
 
 ## Implementation
 
-* `Combiner::needs_transmits()` makes `beamform()` call `beamform_per_transmit()`. This is a scalar
-  engine with the delays and interpolation of the v0 reference, but it keeps an n_tx × n_elem
-  matrix per pixel and passes it to `combine_transmits()`.
+* `Combiner::needs_transmits()` makes `beamform()` call `beamform_per_transmit()`. It keeps an
+  n_tx × n_elem matrix per pixel and passes it to `combine_transmits()`. Two loops fill it with the
+  same delays and interpolation: the v0 loop (`Kernel::V0Reference`, used by `beamform_reference()`)
+  calls `time_of_flight()` for every sample, and the default table loop (see Cost below).
 * JCF also sets `needs_quadrature()`, so the matrix holds I and Q of every channel, from the same
   `with_quadrature()` path as PCF.
 * A test combiner that just sums the in-phase samples of that matrix reproduces the v0 DAS image
   to 1e-5 (`Jcf.PerTransmitPathMatchesTheReferenceDelays`), which checks the new engine's delays.
-* There is no tiled or SIMD version: 8.1 s against 0.31 s for DAS in the run behind the README
-  table (~26×). The paper reports 3–4× DAS on its system. That ratio is plausible for a GPU or a
-  vectorised implementation; here DAS is the AVX2 kernel and JCF a scalar loop over
-  11 × 2 × ~60 samples per pixel.
+* `PerTransmit.TablesMatchTheV0Loop` checks that the table loop gives the v0 loop's JCF image to
+  1e-5, on a grid where each column ends with a wider aperture than the next one starts with.
+
+## Cost
+
+* Profiling the first version (v0 loop only) on the Field II cyst, 4 threads: about 5.8 s of 6 s
+  went to the per-sample `time_of_flight()` calls and only about 0.2 s to the JCF weights. The
+  delays, not the combiner, were the bottleneck.
+* The table loop removes that work, as v1 did for DAS. The transmit path x·sinθ + z·cosθ + L/2·|sinθ|
+  is one multiply-add per transmit and pixel. The receive distance is one `hypot` per element and
+  pixel, shared by all transmits and by the I/Q pair (same position). Only the aperture's element
+  range (binary search on the sorted element positions) is visited.
+* Same run, Field II cyst, 4 threads: v0 loop 6.44 s, table loop 1.79 s (3.6×), identical checksum.
+* In the run behind the README table: 2.03 s against 0.28 s for DAS (~7×; was 8.1 s, ~26×). The
+  paper reports 3–4× DAS on its system. The remaining gap is the scalar sample loop over
+  11 × 2 × ~60 samples per pixel against the AVX2 DAS kernel; a SIMD gather like v3 would be the
+  next step.
 
 ## Checks
 

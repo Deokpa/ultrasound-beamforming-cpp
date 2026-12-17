@@ -108,10 +108,11 @@ public:
 // combiners. Costs twice the work of the plain acquisition.
 Acquisition with_quadrature(const Acquisition& acq);
 
-// Scalar delay engine (as the v0 reference) that keeps the transmits apart and calls
-// comb.combine_transmits() per pixel. beamform() and beamform_reference() use it for every
-// combiner with needs_transmits(); the per-transmit matrix is the method's cost, so there is no
-// tiled or SIMD variant of it.
+// Delay engine that keeps the transmits apart and calls comb.combine_transmits() per pixel with
+// an n_tx x n_elem matrix (entries are defined where w > 0). beamform() and beamform_reference()
+// use it for every combiner with needs_transmits(). p.kernel == V0Reference runs the scalar v0
+// loop (per-sample time_of_flight); any other kernel uses transmit/receive delay tables over the
+// aperture's element range, with the same interpolation.
 Image beamform_per_transmit(const Acquisition& acq, const Grid& grid, const Combiner& comb,
                             const BeamformParams& p = {});
 
