@@ -31,7 +31,7 @@ follows Perrot et al., *"So you think you can DAS?"* (Ultrasonics 2021).
 |---|---|
 | understand what each method does and when to use it | [docs/algorithms.md](docs/algorithms.md) |
 | know whether the numbers are right | [docs/validation.md](docs/validation.md) |
-| see the optimisation steps and timings | [docs/benchmarks.md](docs/benchmarks.md) |
+| see the optimisation steps and timings | [docs/benchmarks.md](docs/benchmarks.md), GPU: [docs/gpu.md](docs/gpu.md) |
 | see the fixed-point FPGA data path | [docs/fixed_point.md](docs/fixed_point.md) |
 | read the code structure | [docs/DESIGN.md](docs/DESIGN.md) |
 
@@ -139,7 +139,7 @@ Full numbers: [docs/benchmarks.md](docs/benchmarks.md).
 | v2 | Loop reordering over 64-depth tiles: each RF channel read as a forward stream | **5.7×** on 4 threads (65 ms), **5.1×** on 1 thread (277 ms); 1.9× over v1 |
 | v3 | AVX2 8-lane gather (chosen at run time), apodization lookup table, sqrt receive distance | **8.3×** on 4 threads (48 ms), **8.9×** on 1 thread (185 ms); 1.5× over v2 |
 | v4 | OpenMP scaling study (1–4 threads) and loop schedule, no kernel change ([details](docs/bench/scaling.md)) | 3.9–4.2× from 1 to 4 threads for DAS, MV and SLSC (≥ 98 % efficiency); static schedule 18–23 % slower than dynamic |
-| v5 | CUDA DAS (optional) | – |
+| v5 | CUDA DAS, one thread per pixel, delays on the fly, FP32 or FP16 RF (optional `-DUSBF_WITH_CUDA=ON`, [details](docs/gpu.md)) | Matches the CPU DAS to −87.6 dB (FP32) / −86.0 dB (FP16); GPU timing pending a desktop run |
 
 ## Results (Field II, 128-element L7-4-like probe, 11 plane waves from −10° to 10°)
 
@@ -239,6 +239,9 @@ ctest --test-dir build --output-on-failure
 ./build/usbf_bench                      # Google Benchmark suite
 ```
 
+Optional CUDA DAS (needs nvcc; CUDA 11.8 or later): add `-DUSBF_WITH_CUDA=ON`, then
+`./build/usbf gpu --in data/fieldii_points.h5 --out gpu.csv` ([docs/gpu.md](docs/gpu.md)).
+
 ## Usage
 
 ```bash
@@ -281,8 +284,8 @@ speed of sound), `--dx`, `--dz`, `--zmin`, `--zmax`, `--dr 60`.
 
 ```
 include/usbf/   public headers (types, beamform, signal, metrics, simulate, io, bmode, doppler, fixed_point)
-src/            implementation; combiners.cpp holds every method
-apps/usbf.cpp   command-line tool (simulate, run, bmode, doppler, fixedpoint, export-vectors)
+src/            implementation; combiners.cpp holds every method; gpu/ the optional CUDA DAS
+apps/usbf.cpp   command-line tool (simulate, run, gpu, bmode, doppler, noise, sparrow, ablation, fixedpoint, export-vectors)
 matlab/         Field II (and later k-Wave) data generation
 scripts/        pipeline and plotting
 tests/          GoogleTest unit and end-to-end tests
