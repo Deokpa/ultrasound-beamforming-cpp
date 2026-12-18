@@ -2,6 +2,8 @@
 // kernels (tests compare against it, bench/bench_beamform.cpp times it next to them).
 #include "usbf/beamform.hpp"
 
+#include "gather.hpp"
+
 #include <algorithm>
 #include <limits>
 #include <cmath>
@@ -89,6 +91,8 @@ Image beamform_reference(const Acquisition& acq, const Grid& grid, const Combine
 Image beamform_per_transmit(const Acquisition& acq, const Grid& grid, const Combiner& comb, const BeamformParams& p) {
     if (comb.needs_quadrature() && !acq.iq_interleaved)
         return beamform_per_transmit(with_quadrature(acq), grid, comb, p);
+    if (p.kernel == Kernel::V2Tiled || p.kernel == Kernel::V3Simd)
+        return detail::per_transmit_tiled(acq, grid, comb, p, p.kernel == Kernel::V3Simd);
     acq.validate();
     const double c = p.c > 0 ? p.c : acq.c;
     const std::size_t ne = acq.n_elem, nt = acq.n_tx, ns = acq.n_samp;

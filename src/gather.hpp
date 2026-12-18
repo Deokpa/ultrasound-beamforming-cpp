@@ -8,6 +8,8 @@
 // results are bit-identical.
 #pragma once
 
+#include "usbf/beamform.hpp"
+
 #include <cstddef>
 
 namespace usbf::detail {
@@ -23,5 +25,10 @@ void accumulate_avx2(const float* ch, const double* ti, const double* rx, std::s
 
 // true when this binary has the AVX2 kernel and the CPU runs it.
 bool avx2_available();
+
+// v2/v3 of beamform_per_transmit(): depth tiles and the accumulate kernel above (AVX2 when simd and
+// available), one channel row per transmit instead of the transmit sum.
+Image per_transmit_tiled(const Acquisition& acq, const Grid& grid, const Combiner& comb, const BeamformParams& p,
+                         bool simd);
 
 } // namespace usbf::detail

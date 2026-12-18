@@ -615,7 +615,7 @@ public:
     float combine_transmits(const TransmitChannels& px) const override {
         double acc = 0.0;
         for (std::size_t m = 0; m < px.n_tx; ++m)
-            for (std::size_t e = 0; e < px.n_elem; e += 2) acc += px.w[e] * px.s[m * px.n_elem + e];
+            for (std::size_t e = 0; e < px.n_elem; e += 2) acc += px.w[e] * px.at(m, e);
         return static_cast<float>(acc);
     }
 };
@@ -644,20 +644,26 @@ TEST(PerTransmit, TablesMatchTheV0Loop) {
     const double x0 = 1e-3, z0 = 16e-3;
     const Acquisition acq = simulate(point_phantom({x0}, {z0}), small_probe(Mode::PlaneWave));
     const Grid g = Grid::uniform(-2e-3, 4e-3, 4e-5, 12e-3, 20e-3, 2e-5);
+    const auto comb = make_combiner("das_jcf");
     for (const double fnum : {1.5, 0.0}) {
-        BeamformParams fast, ref;
-        fast.f_number = ref.f_number = fnum;
+        BeamformParams ref;
+        ref.f_number = fnum;
         ref.kernel = Kernel::V0Reference;
-        const auto comb = make_combiner("das_jcf");
-        const Image a = beamform(acq, g, *comb, fast);
         const Image b = beamform(acq, g, *comb, ref);
-        float mx = 0.0f, diff = 0.0f;
-        for (std::size_t i = 0; i < a.data.size(); ++i) {
-            mx = std::max(mx, std::abs(b.data[i]));
-            diff = std::max(diff, std::abs(a.data[i] - b.data[i]));
+        // v1: tables per pixel; v2/v3: depth tiles (tile of 16 so that columns span several tiles).
+        for (const Kernel k : {Kernel::V1Tables, Kernel::V2Tiled, Kernel::V3Simd}) {
+            BeamformParams fast = ref;
+            fast.kernel = k;
+            fast.tile_z = 16;
+            const Image a = beamform(acq, g, *comb, fast);
+            float mx = 0.0f, diff = 0.0f;
+            for (std::size_t i = 0; i < a.data.size(); ++i) {
+                mx = std::max(mx, std::abs(b.data[i]));
+                diff = std::max(diff, std::abs(a.data[i] - b.data[i]));
+            }
+            ASSERT_GT(mx, 0.0f);
+            EXPECT_LT(diff / mx, 1e-5f) << "f# " << fnum << ", kernel " << static_cast<int>(k);
         }
-        ASSERT_GT(mx, 0.0f);
-        EXPECT_LT(diff / mx, 1e-5f) << "f# " << fnum;
     }
 }
 

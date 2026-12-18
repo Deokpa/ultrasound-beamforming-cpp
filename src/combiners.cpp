@@ -147,40 +147,51 @@ public:
     float combine_transmits(const TransmitChannels& px) const override {
         const std::size_t M = px.n_tx;
         thread_local std::vector<std::size_t> act;
+        thread_local std::vector<double> wa;
         act.clear();
+        wa.clear();
         for (std::size_t e = 0; e + 1 < px.n_elem; e += 2)
-            if (px.w[e] > 0.0f) act.push_back(e);
+            if (px.w[e] > 0.0f) { act.push_back(e); wa.push_back(px.w[e]); }
         const std::size_t N = act.size();
         if (M == 0 || N == 0) return 0.0f;
-        thread_local std::vector<std::complex<double>> v, row, col;
-        thread_local std::vector<double> rowa, cola;
-        v.assign(M * N, 0.0); row.assign(M, 0.0); col.assign(N, 0.0);
-        rowa.assign(M, 0.0); cola.assign(N, 0.0);
+        // Pass 1: coherent and incoherent sums of every transmit row and element column.
+        thread_local std::vector<double> row_re, row_im, rowa, col_re, col_im, cola;
+        row_re.assign(M, 0.0); row_im.assign(M, 0.0); rowa.assign(M, 0.0);
+        col_re.assign(N, 0.0); col_im.assign(N, 0.0); cola.assign(N, 0.0);
         for (std::size_t m = 0; m < M; ++m) {
-            const float* r = px.s + m * px.n_elem;
+            double sre = 0.0, sim = 0.0, sa = 0.0;
             for (std::size_t k = 0; k < N; ++k) {
                 const std::size_t e = act[k];
-                const std::complex<double> z(px.w[e] * static_cast<double>(r[e]), px.w[e] * static_cast<double>(r[e + 1]));
-                v[m * N + k] = z;
-                row[m] += z;
-                col[k] += z;
-                const double pa = power(std::norm(z));
-                rowa[m] += pa;
+                const double re = wa[k] * static_cast<double>(px.at(m, e)), im = wa[k] * static_cast<double>(px.at(m, e + 1));
+                sre += re; sim += im;
+                col_re[k] += re; col_im[k] += im;
+                const double pa = power(re * re + im * im);
+                sa += pa;
                 cola[k] += pa;
             }
+            row_re[m] = sre; row_im[m] = sim; rowa[m] = sa;
         }
         // w_mn = a_m b_n / (MN)^(a-1): the weight factorises into a transmit-row and an
         // element-column term. A row or column with no signal gets weight 0.
-        for (std::size_t m = 0; m < M; ++m) rowa[m] = rowa[m] > 0.0 ? power(std::norm(row[m])) / rowa[m] : 0.0;
-        for (std::size_t k = 0; k < N; ++k) cola[k] = cola[k] > 0.0 ? power(std::norm(col[k])) / cola[k] : 0.0;
-        std::complex<double> b = 0.0;
+        for (std::size_t m = 0; m < M; ++m)
+            rowa[m] = rowa[m] > 0.0 ? power(row_re[m] * row_re[m] + row_im[m] * row_im[m]) / rowa[m] : 0.0;
+        for (std::size_t k = 0; k < N; ++k)
+            cola[k] = cola[k] > 0.0 ? wa[k] * power(col_re[k] * col_re[k] + col_im[k] * col_im[k]) / cola[k] : 0.0;
+        // Pass 2: sum_m a_m sum_n b_n v_mn (w_n folded into b_n above).
+        double bre = 0.0, bim = 0.0;
         for (std::size_t m = 0; m < M; ++m) {
-            std::complex<double> acc = 0.0;
-            for (std::size_t k = 0; k < N; ++k) acc += cola[k] * v[m * N + k];
-            b += rowa[m] * acc;
+            if (rowa[m] == 0.0) continue;
+            double are = 0.0, aim = 0.0;
+            for (std::size_t k = 0; k < N; ++k) {
+                const std::size_t e = act[k];
+                are += cola[k] * static_cast<double>(px.at(m, e));
+                aim += cola[k] * static_cast<double>(px.at(m, e + 1));
+            }
+            bre += rowa[m] * are;
+            bim += rowa[m] * aim;
         }
-        b /= std::pow(static_cast<double>(M * N), alpha_ - 1.0);
-        return static_cast<float>(std::abs(b) / static_cast<double>(M * N));
+        const double scale = std::pow(static_cast<double>(M * N), alpha_ - 1.0) * static_cast<double>(M * N);
+        return static_cast<float>(std::hypot(bre, bim) / scale);
     }
 private:
     // |z|^alpha from |z|^2; alpha = 2 (the default) skips pow().

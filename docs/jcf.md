@@ -49,10 +49,20 @@ B    = (1/MN) Σ_mn w_mn s_mn,        pixel value |B|
   pixel, shared by all transmits and by the I/Q pair (same position). Only the aperture's element
   range (binary search on the sorted element positions) is visited.
 * Same run, Field II cyst, 4 threads: v0 loop 6.44 s, table loop 1.79 s (3.6×), identical checksum.
-* In the run behind the README table: 2.03 s against 0.28 s for DAS (~7×; was 8.1 s, ~26×). The
-  paper reports 3–4× DAS on its system. The remaining gap is the scalar sample loop over
-  11 × 2 × ~60 samples per pixel against the AVX2 DAS kernel; a SIMD gather like v3 would be the
-  next step.
+* The per-transmit engine now follows the DAS kernel ladder (`BeamformParams::kernel`):
+  * **v1** is the table loop above.
+  * **v2** works on 64-row depth tiles. For each element and transmit it fills a strided
+    `[transmit][element][row]` block with the shared `accumulate` routine, so each RF channel is
+    read as a forward stream. `TransmitChannels::stride` lets the combiner read that block in place.
+  * **v3** uses the same tiles with the AVX2 gather of the DAS v3 kernel.
+  * The JCF combiner makes two passes over the block (transmit sums, then the element sums of
+    their CF-weighted values) and needs no scratch buffer.
+* Same run, Field II cyst, 4 threads, identical checksum: v0 7.13 s, v1 1.62 s, v2 1.50 s,
+  v3 1.08 s (v3 is 1.5× v1 and 6.6× v0).
+* In the run behind the README table, JCF took 1.46 s against 0.23 s for DAS (~6×; it was 2.03 s,
+  ~7×, with the table loop, and 8.1 s, ~26×, at first). This includes the Hilbert transform
+  (about 0.2 s), which DAS does not need. The paper reports 3–4× DAS on its system. What remains
+  is the work itself: 11 transmits × I/Q, instead of one sum per element.
 
 ## Checks
 

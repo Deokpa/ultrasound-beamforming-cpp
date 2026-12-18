@@ -298,9 +298,112 @@ Image beamform_tiled(const Acquisition& acq, const Grid& grid, const Combiner& c
     return rf;
 }
 
+// Per-transmit engine on depth tiles (combiners that need the transmits apart, JCF). Same tile and
+// loop order as beamform_tiled(), but every transmit of a channel gets its own rows instead of a
+// sum. Entries are defined where w > 0.
+Image per_transmit_tiled_impl(const Acquisition& acq, const Grid& grid, const Combiner& comb, const BeamformParams& p,
+                              detail::AccumulateFn accumulate, bool fast_rx) {
+    acq.validate();
+    const double c = p.c > 0 ? p.c : acq.c;
+    const std::size_t ne = acq.n_elem, ns = acq.n_samp, ntx = acq.n_tx, nz = grid.nz();
+    const std::size_t tz = std::max<std::size_t>(1, p.tile_z);
+    const double pitch = acq.pitch > 0 ? acq.pitch : (ne > 1 ? acq.elem_x[1] - acq.elem_x[0] : 1e-3);
+    const double fs_c = acq.fs / c;
+    const double idx_max = static_cast<double>(ns - 1);
+    Image rf(grid.nx(), nz);
+
+    std::vector<double> sin_t(ntx, 0.0), cos_t(ntx, 0.0), off_t(ntx, 0.0);
+    const bool pa = acq.mode == Mode::Photoacoustic;
+    const double half_l = 0.5 * acq.aperture_length();
+    for (std::size_t tx = 0; tx < ntx; ++tx) {
+        if (pa) continue;
+        sin_t[tx] = std::sin(acq.angles[tx]);
+        cos_t[tx] = std::cos(acq.angles[tx]);
+        off_t[tx] = half_l * std::abs(sin_t[tx]);
+    }
+    const ApodLut lut(p.apod);
+    const auto& ex = acq.elem_x;
+    if (!std::is_sorted(ex.begin(), ex.end())) throw std::invalid_argument("beamform: elem_x must be ascending");
+
+    const std::size_t n_tiles_z = (nz + tz - 1) / tz;
+    const auto n_items = static_cast<long long>(grid.nx() * n_tiles_z);
+    const ScheduleScope sched(p);
+#pragma omp parallel
+    {
+        // s: [tx][e][row], so the accumulate kernel writes each channel's rows contiguously; the
+        // combiner reads pixel k with stride tz. w: [row][e].
+        std::vector<float> s(ntx * ne * tz), w(tz * ne);
+        std::vector<std::size_t> n_active(tz);
+        std::vector<double> tx_idx(ntx * tz), rx(tz);
+#pragma omp for schedule(runtime)
+        for (long long item = 0; item < n_items; ++item) {
+            const std::size_t ix = static_cast<std::size_t>(item) / n_tiles_z;
+            const std::size_t z0 = (static_cast<std::size_t>(item) % n_tiles_z) * tz;
+            const std::size_t nr = std::min(tz, nz - z0);
+            const double x = grid.x[ix];
+            for (std::size_t tx = 0; tx < ntx; ++tx)
+                for (std::size_t k = 0; k < nr; ++k) {
+                    const double z = grid.z[z0 + k];
+                    const double d_tx = pa ? 0.0 : x * sin_t[tx] + z * cos_t[tx] + off_t[tx];
+                    tx_idx[tx * tz + k] = d_tx * fs_c - acq.t0[tx] * acq.fs;
+                }
+            std::fill(w.begin(), w.begin() + static_cast<std::ptrdiff_t>(nr * ne), 0.0f);
+            std::size_t e_lo = ne, e_hi = 0;
+            for (std::size_t k = 0; k < nr; ++k) {
+                const double z = grid.z[z0 + k];
+                const double half_a = p.f_number > 0 ? std::max(z / (2.0 * p.f_number), pitch) : 1e9;
+                const auto lo = static_cast<std::size_t>(std::lower_bound(ex.begin(), ex.end(), x - half_a) - ex.begin());
+                const auto hi = static_cast<std::size_t>(std::upper_bound(ex.begin(), ex.end(), x + half_a) - ex.begin());
+                n_active[k] = 0;
+                for (std::size_t e = lo; e < hi; ++e) {
+                    const double u = (ex[e] - x) / half_a;
+                    if (std::abs(u) > 1.0) continue;
+                    const float we = fast_rx ? lut(u) : apod_weight(p.apod, u);
+                    if (we <= 0.0f) continue;
+                    w[k * ne + e] = we;
+                    ++n_active[k];
+                }
+                e_lo = std::min(e_lo, lo);
+                e_hi = std::max(e_hi, hi);
+            }
+            for (std::size_t e = e_lo; e < e_hi; ++e) {
+                bool any = false;
+                for (std::size_t k = 0; k < nr; ++k) {
+                    const double dx = x - ex[e], z = grid.z[z0 + k];
+                    const double d = fast_rx ? std::sqrt(dx * dx + z * z) : std::hypot(dx, z);
+                    rx[k] = w[k * ne + e] > 0.0f ? d * fs_c : -1.0;
+                    any = any || rx[k] >= 0.0;
+                }
+                if (!any) continue;
+                for (std::size_t tx = 0; tx < ntx; ++tx) {
+                    float* out = s.data() + (tx * ne + e) * tz;
+                    std::fill(out, out + nr, 0.0f);
+                    accumulate(acq.channel(tx, e), tx_idx.data() + tx * tz, rx.data(), nr, idx_max, out);
+                }
+            }
+            for (std::size_t k = 0; k < nr; ++k)
+                rf.at(ix, z0 + k) =
+                    n_active[k] ? comb.combine_transmits(TransmitChannels{s.data() + k,
+                                                                          std::span<const float>(w.data() + k * ne, ne),
+                                                                          ntx, ne, n_active[k], tz})
+                                : 0.0f;
+        }
+    }
+    comb.postprocess(rf, acq, grid);
+    return rf;
+}
+
 } // namespace
 
 namespace detail {
+
+Image per_transmit_tiled(const Acquisition& acq, const Grid& grid, const Combiner& comb, const BeamformParams& p,
+                         bool simd) {
+#ifdef USBF_HAS_AVX2
+    if (simd && avx2_available()) return per_transmit_tiled_impl(acq, grid, comb, p, accumulate_avx2, true);
+#endif
+    return per_transmit_tiled_impl(acq, grid, comb, p, accumulate_scalar, simd);
+}
 
 void accumulate_scalar(const float* ch, const double* ti, const double* rx, std::size_t n, double idx_max, float* acc) {
     for (std::size_t k = 0; k < n; ++k) {
