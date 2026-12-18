@@ -10,8 +10,8 @@ follows Perrot et al., *"So you think you can DAS?"* (Ultrasonics 2021).
 
 ## At a glance
 
-* **15 reconstruction methods, one delay engine.** DAS, six coherence factors (CF, GCF, PCF, SCF,
-  SNRD, JCF), pDAS, DMAS/F-DMAS, MV/EIGMV, SLSC and Stolt f-k migration. Every method sees the same
+* **16 reconstruction methods, one delay engine.** DAS, six coherence factors (CF, GCF, PCF, SCF,
+  SNRD, JCF), pDAS, DMAS/F-DMAS, MV (on RF and on the analytic signal)/EIGMV, SLSC and Stolt f-k migration. Every method sees the same
   delayed data, so the comparison isolates the combining step.
 * **Checked, not just implemented.**
   * Every combiner is re-implemented independently in NumPy from its paper. Lateral FWHM agrees
@@ -71,7 +71,7 @@ cmake -S . -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build --parallel
 | ✅ | Bit-accurate fixed-point DAS (FPGA golden model, test-vector export) | 5 |
 | ✅ | B-mode chain: TGC, envelope, log compression, gray mapping, scan conversion | – |
 | ✅ | Colour/power Doppler: regression clutter filter, Kasai and Loupas 2-D autocorrelation | – |
-| ✅ | MV and EIGMV (subarray averaging, diagonal loading, signal-subspace projection) | 9, 10 |
+| ✅ | MV and EIGMV (subarray averaging, diagonal loading, signal-subspace projection); MV on the analytic signal (`mv_iq`) | 9, 10, 21 |
 | ✅ | SLSC (short-lag spatial coherence, axial kernel across depth tiles) | 11 |
 | 🔜 | GSC | 12 |
 | ✅ | Fourier-domain (Stolt f-k migration for steered plane waves, Garcia 2013) | 14 |
@@ -88,7 +88,7 @@ apodization → 57.5 dB SQNR. Details: [docs/fixed_point.md](docs/fixed_point.md
 ## Validation
 
 Every combiner was re-implemented independently in NumPy from its paper's equations: lateral
-FWHM agrees with the C++ images to within 0.003 mm for all 14 combiners. DAS matches first-principles
+FWHM agrees with the C++ images to within 0.003 mm for all 15 combiners. DAS matches first-principles
 predictions: axial FWHM 0.223 mm vs a raw pulse width of 0.226 mm, and lateral 0.86 mm vs
 0.93 mm from the effective aperture. The relative effects agree with Matrone 2015 (F-DMAS),
 Lediju 2011 (SLSC) and the SBR and noise rankings of Prakash 2024.
@@ -102,10 +102,15 @@ reproduces the published resolution. Lateral/axial FWHM is 0.76/0.41 mm with 1 t
 the PICMUS files are not redistributed).
 
 Prakash's two-point (Sparrow) test, repeated here, shows that single-point FWHM overstates MV's
-resolution by a factor of 2.2: two targets are separated at 0.33 mm, against 0.15 mm FWHM. MV is
-still the best method here (DAS 0.75 mm), while Prakash ranks DAS above MV. Repeating the test at
-15–40 mm and with channel noise down to −30 dB does not change that ranking. The relative phase of
-the two targets changes every amplitude method's result 2.7–8×, so it is the most likely explanation
+resolution: two targets are separated at 0.33 mm, against 0.15 mm FWHM. A second finding came from
+checking an outlier. With targets 90° out of phase, MV seemed to separate them at 0.034 mm. The
+image showed why: real-valued MV breaks the pair up into 8 maxima, the brightest off both targets,
+and an independent NumPy MV gives the same. Capon's method is narrowband with complex weights, so
+MV was added on the analytic signal (`mv_iq`). Its image of the pair is clean (2 maxima), it
+separates the targets at 0.24 mm in phase and 0.14 mm at 90°, and its FWHM on the Field II wires is
+0.115 mm. MV stays the best method here (DAS 0.75 mm), while Prakash ranks DAS above MV. Depth
+(15–40 mm) and channel noise down to −30 dB do not change that ranking. The relative phase of the
+two targets changes every amplitude method's result 2.7–8×, so it is the most likely explanation
 for the different ranking, but it has not been tested on Prakash's photoacoustic sources. The
 disagreement stays open. Details: [docs/validation.md](docs/validation.md#31-two-point-resolution-sparrow-study).
 
@@ -154,20 +159,21 @@ Full numbers: [docs/benchmarks.md](docs/benchmarks.md).
 <!-- results-table:begin -->
 | Method | Lateral FWHM [mm] | Axial FWHM [mm] | SBR | CNR | gCNR | Time [s] |
 |---|---|---|---|---|---|---|
-| DAS | 0.861 | 0.236 | 105.6 | 3.04 | 0.96 | 0.23 |
-| DAS+CF | 0.693 | 0.236 | 857.5 | 3.05 | 0.96 | 0.25 |
-| DAS+GCF | 0.840 | 0.235 | 640.2 | 3.59 | 0.98 | 0.38 |
-| DAS+JCF | 0.493 | 0.194 | 20984.3 | 1.09 | 0.96 | 1.46 |
-| DAS+PCF | 0.479 | 0.231 | 652.5 | 2.98 | 0.96 | 1.13 |
-| DAS+SCF | 0.501 | 0.213 | 400.1 | 1.97 | 0.89 | 0.36 |
-| DAS+SNRD | 0.713 | 0.237 | 768.5 | 2.62 | 0.95 | 0.33 |
-| pDAS (p=2) | 0.652 | 0.238 | 501.0 | 3.21 | 0.97 | 0.58 |
-| pDAS (p=3) | 0.591 | 0.237 | 646.7 | 1.86 | 0.91 | 0.45 |
-| DMAS | 0.735 | 0.084 | 35.0 | 1.16 | 0.63 | 0.26 |
-| F-DMAS | 0.664 | 0.227 | 358.7 | 2.88 | 0.96 | 0.33 |
-| MV | 0.222 | 0.135 | 40.0 | 1.61 | 0.76 | 2.03 |
-| EIGMV | 0.223 | 0.141 | 126.2 | 2.85 | 0.94 | 43.29 |
-| SLSC | 1.950 | 1.786 | 72.3 | 10.11 | 1.00 | 0.90 |
+| DAS | 0.861 | 0.236 | 105.6 | 3.04 | 0.96 | 0.26 |
+| DAS+CF | 0.693 | 0.236 | 857.5 | 3.05 | 0.96 | 0.28 |
+| DAS+GCF | 0.840 | 0.235 | 640.2 | 3.59 | 0.98 | 0.37 |
+| DAS+JCF | 0.493 | 0.194 | 20984.3 | 1.09 | 0.96 | 1.16 |
+| DAS+PCF | 0.479 | 0.231 | 652.5 | 2.98 | 0.96 | 0.85 |
+| DAS+SCF | 0.501 | 0.213 | 400.1 | 1.97 | 0.89 | 0.26 |
+| DAS+SNRD | 0.713 | 0.237 | 768.5 | 2.62 | 0.95 | 0.24 |
+| pDAS (p=2) | 0.652 | 0.238 | 501.0 | 3.21 | 0.97 | 0.38 |
+| pDAS (p=3) | 0.591 | 0.237 | 646.7 | 1.86 | 0.91 | 0.39 |
+| DMAS | 0.735 | 0.084 | 35.0 | 1.16 | 0.63 | 0.27 |
+| F-DMAS | 0.664 | 0.227 | 358.7 | 2.88 | 0.96 | 0.35 |
+| MV | 0.222 | 0.135 | 40.0 | 1.61 | 0.76 | 1.49 |
+| MV (I/Q) | 0.115 | 0.252 | 56.9 | 1.50 | 0.73 | 6.77 |
+| EIGMV | 0.223 | 0.141 | 126.2 | 2.85 | 0.94 | 33.66 |
+| SLSC | 1.950 | 1.786 | 72.3 | 10.11 | 1.00 | 0.79 |
 <!-- results-table:end -->
 
 ![Point targets](docs/results/fieldii_points.png)
@@ -180,9 +186,9 @@ Observations so far:
   speckle, so CNR/gCNR drop below DAS, while CF, pDAS (p=2) and F-DMAS keep gCNR ≈ 0.96.
 * The adaptive MV beamformer narrows the main lobe 3.9× (0.86 → 0.22 mm) but, without temporal
   averaging, raises the background and loses cyst contrast (gCNR 0.76). Projecting its weights on
-  the signal subspace (EIGMV) keeps the resolution and restores gCNR to 0.94, at roughly 150–190× the cost of
-  DAS with the v3 kernel (43.3 s vs 0.23 s in the run behind the table, 35.2 s vs 0.28 s in the one
-  before; the VM's timing noise). Details: [docs/adaptive.md](docs/adaptive.md).
+  the signal subspace (EIGMV) keeps the resolution and restores gCNR to 0.94, at roughly 130–190× the cost of
+  DAS with the v3 kernel (33.7 s vs 0.26 s in the run behind the table; 35–43 s across recent
+  runs on this noisy VM). Details: [docs/adaptive.md](docs/adaptive.md).
 * SLSC images coherence instead of amplitude: cysts become black (CNR 10.1 vs 3.0 for DAS,
   gCNR 1.00) and channel noise is suppressed (synthetic cyst at 0 dB channel SNR: gCNR 0.75 vs
   0.50), but a point target is 2.3× wider because every echo of a single scatterer is coherent.
@@ -199,7 +205,7 @@ Observations so far:
 * The phase coherence factor (PCF) uses only the phases of the delayed analytic channels (a
   Hilbert-transformed copy of every channel goes through the same delay engine). It gives the
   narrowest main lobe of the coherence factors (0.48 mm, SCF 0.50, CF 0.69) and keeps the DAS cyst
-  CNR (2.98) and gCNR (0.96), where its 1-bit version SCF drops to CNR 1.97. It costs about 4–5× DAS (Hilbert transform plus the I/Q channel pair).
+  CNR (2.98) and gCNR (0.96), where its 1-bit version SCF drops to CNR 1.97. It costs about 3–5× DAS (Hilbert transform plus the I/Q channel pair; the range is run-to-run noise).
   Details: [docs/pcf.md](docs/pcf.md).
 * The joint coherence factor (JCF, α = 2) is the only method here that keeps the transmits apart:
   each delayed analytic sample s_mn (transmit m, element n) is weighted by the coherence of its
@@ -213,7 +219,7 @@ Observations so far:
   the only coherence weight that does not lose gCNR against DAS (0.920 vs 0.907; CF 0.879). With a
   simulated aberrating layer, the gain grows with the aberration and holds in every realisation
   (mean +0.030, at most +0.063 at 50 ns RMS), while CF loses. The direction matches the paper, but
-  the size is smaller, and CF is better under channel noise. It costs ~6× DAS (per-transmit engine with delay tables, depth tiles and AVX2; ~26× with per-sample delays). Details: [docs/jcf.md](docs/jcf.md).
+  the size is smaller, and CF is better under channel noise. It costs ~4–6× DAS (per-transmit engine with delay tables, depth tiles and AVX2; ~26× with per-sample delays). Details: [docs/jcf.md](docs/jcf.md).
 * Unfiltered DMAS is kept on purpose: its baseband (DC) term smears every target axially, which is
   why the band-pass of F-DMAS around 2 f0 is required in pulse-echo ultrasound.
 
@@ -376,6 +382,9 @@ code (`src/combiners.cpp`) refer to Table 1 / Section 2.3 of [1].
 20. H. Liebgott, A. Rodriguez-Molares, F. Cervenansky, J. A. Jensen, O. Bernard, "Plane-Wave Imaging
    Challenge in Medical Ultrasound," *2016 IEEE International Ultrasonics Symposium (IUS)*, 1–4.
    [doi:10.1109/ULTSYM.2016.7728908](https://doi.org/10.1109/ULTSYM.2016.7728908) — PICMUS benchmark data.
+21. I. K. Holfort, F. Gran, J. A. Jensen, "Broadband minimum variance beamforming for ultrasound
+   imaging," *IEEE Trans. Ultrason. Ferroelectr. Freq. Control* 56(2), 314–325 (2009).
+   [doi:10.1109/TUFFC.2009.1040](https://doi.org/10.1109/TUFFC.2009.1040) — MV as a narrowband method with complex weights (`mv_iq`).
 
 The papers are cited, not redistributed: no PDF, figure or text from them is included in this
 repository. All figures here are produced by this code.

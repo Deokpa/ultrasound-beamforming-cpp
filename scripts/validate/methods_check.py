@@ -137,6 +137,26 @@ def mv(x, frac=0.5, delta=0.01, gamma=None):
     return wv @ sub.mean(axis=0)
 
 
+def mv_iq(x, frac=0.5, delta=0.01):
+    """MV on the delayed analytic signal x (complex): R = mean_l x_l x_l^H + loading,
+    w = R^-1 a / (a^H R^-1 a), output |w^H mean_l x_l| (an envelope). Capon's beamformer is
+    narrowband with complex weights (Holfort, Gran & Jensen 2009, doi:10.1109/TUFFC.2009.1040)."""
+    m = len(x)
+    if m < 4:
+        return abs(x.mean())
+    L = int(np.clip(round(frac * m), 2, m))
+    K = m - L + 1
+    sub = np.stack([x[k:k + L] for k in range(K)])
+    R = sub.T @ sub.conj() / K                # R_ij = mean_l x_i conj(x_j)
+    if np.trace(R).real <= 0:
+        return 0.0
+    R += delta * np.trace(R).real / L * np.eye(L)
+    a = np.ones(L)
+    ri = np.linalg.solve(R, a)
+    wv = ri / (a @ ri).real
+    return abs(wv.conj() @ sub.mean(axis=0))
+
+
 def slsc_image(s, w, q=0.2, h=8):  # Lediju et al. 2011, axial kernel 2h+1 rows
     nx, nz, ne = s.shape
     out = np.zeros((nx, nz))
@@ -170,7 +190,7 @@ def bandpass_2f0(img, dz, f0, c):  # F-DMAS: Gaussian band-pass at 2 f0 along de
     return np.real(np.fft.ifft(np.fft.fft(img, n, axis=1) * h, axis=1))[:, :img.shape[1]]
 
 
-METHODS = ["das", "das_cf", "das_gcf", "das_jcf", "das_pcf", "das_scf", "das_snrd", "pdas", "pdas3", "dmas", "fdmas", "mv", "eigmv", "slsc"]
+METHODS = ["das", "das_cf", "das_gcf", "das_jcf", "das_pcf", "das_scf", "das_snrd", "pdas", "pdas3", "dmas", "fdmas", "mv", "mv_iq", "eigmv", "slsc"]
 
 
 def numpy_image(method, st, w, d, dz):
@@ -183,6 +203,13 @@ def numpy_image(method, st, w, d, dz):
                 out[ix, iz] = jcf(st[ix, iz][:, act], w[ix, iz, act])
         return out
     s = st.sum(axis=2)
+    if method == "mv_iq":  # analytic channels, amplitude output (no Hilbert envelope)
+        nx, nz = s.shape[:2]
+        out = np.zeros((nx, nz))
+        for ix in range(nx):
+            for iz in range(nz):
+                out[ix, iz] = mv_iq(s[ix, iz, w[ix, iz] > 0])
+        return out
     if method != "das_pcf":
         s = s.real  # every other method uses the delayed RF only
     nx, nz, _ = s.shape

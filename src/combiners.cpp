@@ -376,6 +376,97 @@ private:
     double frac_, delta_, gamma_;
 };
 
+// Minimum variance on the delayed analytic signal ("mv_iq"). Capon's beamformer is a narrowband
+// method with complex weights (I. K. Holfort, F. Gran, J. A. Jensen, IEEE TUFFC 56(2) 314-325,
+// 2009, doi:10.1109/TUFFC.2009.1040, apply it per frequency subband for that reason). On real RF
+// samples ("mv") the covariance of one depth sample depends on the instantaneous phase of each
+// echo, so two nearby targets whose echoes are not in phase give an image that breaks up into
+// several maxima (docs/validation.md section 3.1). Here x is the analytic signal of each active
+// channel (Hilbert transform per raw channel, then the same delays), R = (1/K) sum_l x_l x_l^H
+// + eps I, w = R^-1 a / (a^H R^-1 a) with a = 1, and the output is |w^H mean_l(x_l)|, an envelope.
+// The Hermitian system (A + iB)(u + iv) = a is solved as the real symmetric positive definite
+// system [A -B; B A][u; v] = [a; 0] with the existing Cholesky solver.
+class MinimumVarianceIq final : public Combiner {
+public:
+    MinimumVarianceIq(double subarray_fraction, double loading) : frac_(subarray_fraction), delta_(loading) {}
+    std::string name() const override { return "mv_iq"; }
+    bool needs_quadrature() const override { return true; }
+    bool output_is_amplitude() const override { return true; }
+    float combine(const PixelChannels& px) const override {
+        thread_local std::vector<double> xr, xi, a, b, br, bi, sys, y;
+        xr.clear();
+        xi.clear();
+        for (std::size_t e = 0; e + 1 < px.s.size(); e += 2)
+            if (px.w[e] > 0.0f) { xr.push_back(px.s[e]); xi.push_back(px.s[e + 1]); }
+        const std::size_t m = xr.size();
+        if (m < 4) {
+            double sr = 0.0, si = 0.0;
+            for (std::size_t i = 0; i < m; ++i) { sr += xr[i]; si += xi[i]; }
+            return static_cast<float>(std::hypot(sr, si) / static_cast<double>(std::max<std::size_t>(m, 1)));
+        }
+        const std::size_t l = std::clamp<std::size_t>(static_cast<std::size_t>(std::lround(frac_ * m)), 2, m);
+        const std::size_t k = m - l + 1;
+        // R_ij = (1/K) sum_l x_i conj(x_j) = A_ij + i B_ij (A symmetric, B antisymmetric).
+        a.assign(l * l, 0.0);
+        b.assign(l * l, 0.0);
+        br.assign(l, 0.0);
+        bi.assign(l, 0.0);
+        for (std::size_t s0 = 0; s0 < k; ++s0) {
+            const double* pr = xr.data() + s0;
+            const double* pi = xi.data() + s0;
+            for (std::size_t i = 0; i < l; ++i) {
+                br[i] += pr[i];
+                bi[i] += pi[i];
+                for (std::size_t j = 0; j < i; ++j) {
+                    a[i * l + j] += pr[i] * pr[j] + pi[i] * pi[j];
+                    b[i * l + j] += pi[i] * pr[j] - pr[i] * pi[j];
+                }
+                a[i * l + i] += pr[i] * pr[i] + pi[i] * pi[i];
+            }
+        }
+        const double kk = static_cast<double>(k);
+        double tr = 0.0;
+        for (std::size_t i = 0; i < l; ++i) {
+            br[i] /= kk;
+            bi[i] /= kk;
+            tr += a[i * l + i] / kk;
+        }
+        if (!(tr > 0.0)) return 0.0f;
+        const double eps = delta_ * tr / static_cast<double>(l);
+        const std::size_t n2 = 2 * l;
+        sys.assign(n2 * n2, 0.0);
+        for (std::size_t i = 0; i < l; ++i)
+            for (std::size_t j = 0; j <= i; ++j) {
+                const double av = a[i * l + j] / kk + (i == j ? eps : 0.0);
+                const double bv = b[i * l + j] / kk; // B_ij, B_ji = -B_ij, B_ii = 0
+                // M = [A -B; B A], symmetric: fill both triangles.
+                sys[i * n2 + j] = sys[j * n2 + i] = av;
+                sys[(l + i) * n2 + (l + j)] = sys[(l + j) * n2 + (l + i)] = av;
+                sys[(l + i) * n2 + j] = sys[j * n2 + (l + i)] = bv;       // M[l+i][j] = B_ij
+                sys[(l + j) * n2 + i] = sys[i * n2 + (l + j)] = -bv;      // M[l+j][i] = B_ji
+            }
+        y.assign(n2, 0.0);
+        std::fill(y.begin(), y.begin() + static_cast<std::ptrdiff_t>(l), 1.0);
+        if (!la::cholesky_solve(sys, n2, y)) {
+            double sr = 0.0, si = 0.0;
+            for (std::size_t i = 0; i < l; ++i) { sr += br[i]; si += bi[i]; }
+            return static_cast<float>(std::hypot(sr, si) / static_cast<double>(l));
+        }
+        // a^H R^-1 a = sum u (real); y = w^H xbar = sum (u - iv)(xr + i xi) / den.
+        double den = 0.0, outr = 0.0, outi = 0.0;
+        for (std::size_t i = 0; i < l; ++i) {
+            const double u = y[i], v = y[l + i];
+            den += u;
+            outr += u * br[i] + v * bi[i];
+            outi += u * bi[i] - v * br[i];
+        }
+        if (!(den > 0.0)) return 0.0f;
+        return static_cast<float>(std::hypot(outr, outi) / den);
+    }
+private:
+    double frac_, delta_;
+};
+
 // Short-lag spatial coherence (Prakash et al. eq. 11; M. A. Lediju, G. E. Trahey, B. C. Byram,
 // J. J. Dahl, IEEE TUFFC 58(7) 1377-1388, 2011, doi:10.1109/TUFFC.2011.1957).
 //
@@ -488,11 +579,12 @@ std::unique_ptr<Combiner> make_combiner(const std::string& name) {
     if (name == "slsc") return std::make_unique<Slsc>(0.2, 8);
     if (name == "mv") return std::make_unique<MinimumVariance>(false, 0.5, 0.01, 0.0);
     if (name == "eigmv") return std::make_unique<MinimumVariance>(true, 0.5, 0.01, 0.5);
+    if (name == "mv_iq") return std::make_unique<MinimumVarianceIq>(0.5, 0.01);
     throw std::invalid_argument("unknown beamforming method: " + name);
 }
 
 std::vector<std::string> available_methods() {
-    return {"das", "das_cf", "das_gcf", "das_jcf", "das_pcf", "das_scf", "das_snrd", "pdas", "pdas3", "dmas", "fdmas", "mv", "eigmv", "slsc"};
+    return {"das", "das_cf", "das_gcf", "das_jcf", "das_pcf", "das_scf", "das_snrd", "pdas", "pdas3", "dmas", "fdmas", "mv", "mv_iq", "eigmv", "slsc"};
 }
 
 } // namespace usbf

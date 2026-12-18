@@ -32,6 +32,12 @@ double pair_dip(const std::vector<double>& profile, const std::vector<double>& x
 // Sparrow's criterion is only meaningful when this is ~0.
 double lobe_dip(const std::vector<double>& profile, std::size_t peak);
 
+// Number of local maxima (no 8-neighbour larger) above `level` times the largest pixel of the
+// window x0 <= x <= x1, z0 <= z <= z1. Two equal targets imaged cleanly give 2 (or 1 when merged);
+// more means that the image of the pair has broken up into several maxima, as real-valued MV does
+// for targets whose echoes are not in phase (docs/validation.md, section 3.1).
+std::size_t count_peaks(const Image& env, const Grid& grid, double x0, double x1, double z0, double z1, double level);
+
 // Pixel samples inside a disc / annulus centred at (xc, zc).
 std::vector<double> sample_disc(const Image& img, const Grid& grid, double xc, double zc, double r);
 std::vector<double> sample_annulus(const Image& img, const Grid& grid, double xc, double zc, double r_in, double r_out);
