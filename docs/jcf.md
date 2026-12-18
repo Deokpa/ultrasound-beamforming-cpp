@@ -145,8 +145,51 @@ same 11 angles), so only compare values within this table.
   * Simulated speckle around an anechoic cyst is a nearly ideal case for DAS.
   * The paper reads gCNR off gamma-matched display images. gCNR itself does not change under
     gamma, but the regions they chose are not known.
-  * Testing the claim would need data with clutter: PICMUS in vivo, or a simulation with an
+  * Testing the claim needs data with clutter or aberration. The next section adds a simulated
     aberrating layer.
+
+## Aberration (near-field phase screen)
+
+The paper names aberration among the effects JCF suppresses. The built-in simulator now has a
+thin delay screen at the array (`SimParams::aberration_rms_s`, `usbf simulate --aberration`):
+
+* **The screen:** each element gets an extra delay, a Gaussian-correlated random profile with a
+  3 mm correlation length, scaled to the requested RMS.
+* **Receive:** the screen value at the element is added.
+* **Transmit:** to first order, the plane-wave ray to a scatterer leaves the array at
+  x − z·tan θ, and the screen value there is added.
+
+Tests check the screen's RMS and correlation, that each echo moves by exactly the transmit plus
+receive screen delay (within 2 ns), and that DAS defocuses.
+
+The set-up is the cyst phantom with 11 angles over ±10° and the paper's 75 angles over ±24°. The
+screen RMS is 0, 25 or 50 ns, which is 0, 47° and 94° of phase at 5.2 MHz, with four screen
+realisations over the same speckle. Reproduce with `scripts/jcf_aberration.sh` (about 7 minutes);
+data: [results/jcf_aberration.csv](results/jcf_aberration.csv).
+
+Cyst gCNR, mean of 4 screens. The brackets give the paired gain over DAS: the lowest and highest
+over the 4 screens.
+
+| Angles | Screen RMS | DAS | CF | PCF | JCF |
+|---|---|---|---|---|---|
+| 11 over ±10° | 0 | 0.850 | 0.846 | 0.815 | 0.839 |
+| 11 over ±10° | 25 ns | 0.822 | 0.822 [−0.013, +0.021] | 0.811 [−0.025, +0.010] | 0.808 [−0.023, −0.007] |
+| 11 over ±10° | 50 ns | 0.772 | 0.786 [−0.005, +0.040] | 0.783 [−0.012, +0.027] | 0.770 [−0.011, +0.015] |
+| 75 over ±24° | 0 | 0.909 | 0.880 | 0.870 | **0.920** (+0.011) |
+| 75 over ±24° | 25 ns | 0.882 | 0.865 [−0.025, −0.011] | 0.873 [−0.047, +0.020] | **0.898** [+0.010, +0.031] |
+| 75 over ±24° | 50 ns | 0.836 | 0.819 [−0.022, −0.006] | 0.841 [−0.017, +0.022] | **0.866** [+0.011, +0.063] |
+
+* **In the paper's set-up (75 angles over ±24°), JCF beats DAS in every realisation.** Its mean
+  gain grows with the aberration: +0.011 without, +0.016 at 25 ns and +0.030 at 50 ns. CF loses
+  against DAS in every realisation, and PCF is mixed. This is the paper's qualitative claim:
+  JCF keeps or improves gCNR where receive-only coherence weights lose it, and more so with
+  aberration.
+* **With 11 angles over ±10°, nothing is consistent.** No method gains in every realisation.
+  JCF's transmit coherence needs a wide angle span to tell clutter from speckle.
+* **The size of the gain is still smaller than the paper's.** It is at most +0.063 over DAS on
+  this simple simulator, and the paper describes a clear gain. The remaining differences: no
+  reverberation clutter or motion here, a single thin screen instead of a distributed body wall,
+  and only 4 realisations (the spread between screens, up to 0.05, is as large as the gain).
 
 ## gCNR estimator fix found on the way
 

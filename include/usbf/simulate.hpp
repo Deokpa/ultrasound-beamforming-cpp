@@ -30,8 +30,18 @@ struct SimParams {
     // (narrow-band approximation). Soft tissue: ~0.5. 0 disables it.
     double attenuation_db_cm_mhz = 0.0;
     double snr_db = std::numeric_limits<double>::infinity(); // AWGN, relative to mean channel power
+    // Near-field phase screen (thin aberrating layer at the array): an extra delay per element with
+    // this RMS [s], Gaussian-correlated over aberration_corr_m. Receive adds the screen at the
+    // element; transmit adds it where the plane-wave ray to the scatterer leaves the array
+    // (x - z tan(theta)), to first order. 0 disables it.
+    double aberration_rms_s = 0.0;
+    double aberration_corr_m = 3e-3;
+    std::uint64_t aberration_seed = 1;  // independent of the speckle seed
     std::uint64_t seed = 1;
 };
+
+// The delay screen simulate() applies, one value per element [s] (empty without aberration).
+std::vector<double> aberration_screen(const SimParams& p);
 
 Acquisition simulate(const std::vector<Scatterer>& scatterers, const SimParams& p);
 

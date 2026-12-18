@@ -209,8 +209,10 @@ Observations so far:
   most of it is clipped at the display floor (the dynamic-range effect of Rindal et al. 2019).
   The paper reports a clear gCNR gain over DAS (75 angles over ±24°, phantom and in vivo); on this
   clean 11-angle simulation there is none. With 75 angles over ±24° (built-in simulator) JCF is
-  the only coherence weight that does not lose gCNR against DAS (0.920 vs 0.907; CF 0.879), but the
-  gain stays small and CF is better under channel noise. It costs ~7× DAS (per-transmit engine with delay tables; was ~26× with per-sample delays). Details: [docs/jcf.md](docs/jcf.md).
+  the only coherence weight that does not lose gCNR against DAS (0.920 vs 0.907; CF 0.879). With a
+  simulated aberrating layer, the gain grows with the aberration and holds in every realisation
+  (mean +0.030, at most +0.063 at 50 ns RMS), while CF loses. The direction matches the paper, but
+  the size is smaller, and CF is better under channel noise. It costs ~7× DAS (per-transmit engine with delay tables; was ~26× with per-sample delays). Details: [docs/jcf.md](docs/jcf.md).
 * Unfiltered DMAS is kept on purpose: its baseband (DC) term smears every target axially, which is
   why the band-pass of F-DMAS around 2 f0 is required in pulse-echo ultrasound.
 
