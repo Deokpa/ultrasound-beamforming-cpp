@@ -41,6 +41,32 @@ double pair_dip(const std::vector<double>& v, const std::vector<double>& x, doub
     return std::max(0.0, 1.0 - valley / peak);
 }
 
+std::size_t count_peaks(const Image& env, const Grid& grid, double x0, double x1, double z0, double z1, double level) {
+    std::vector<std::size_t> ix, iz;
+    for (std::size_t i = 0; i < grid.nx(); ++i) if (grid.x[i] >= x0 && grid.x[i] <= x1) ix.push_back(i);
+    for (std::size_t i = 0; i < grid.nz(); ++i) if (grid.z[i] >= z0 && grid.z[i] <= z1) iz.push_back(i);
+    float top = 0.0f;
+    for (auto i : ix) for (auto k : iz) top = std::max(top, env.at(i, k));
+    if (!(top > 0.0f)) return 0;
+    const auto thr = static_cast<float>(level * top);
+    const auto nx = static_cast<std::ptrdiff_t>(env.nx), nz = static_cast<std::ptrdiff_t>(env.nz);
+    std::size_t n = 0;
+    for (auto i : ix)
+        for (auto k : iz) {
+            const float v = env.at(i, k);
+            if (v <= thr) continue;
+            bool is_max = true;
+            for (std::ptrdiff_t di = -1; di <= 1 && is_max; ++di)
+                for (std::ptrdiff_t dk = -1; dk <= 1; ++dk) {
+                    const auto a = static_cast<std::ptrdiff_t>(i) + di, b = static_cast<std::ptrdiff_t>(k) + dk;
+                    if ((di == 0 && dk == 0) || a < 0 || b < 0 || a >= nx || b >= nz) continue;
+                    if (env.at(static_cast<std::size_t>(a), static_cast<std::size_t>(b)) > v) { is_max = false; break; }
+                }
+            n += is_max ? 1 : 0;
+        }
+    return n;
+}
+
 double lobe_dip(const std::vector<double>& v, std::size_t peak) {
     if (peak >= v.size() || !(v[peak] > 0.0)) return 0.0;
     std::size_t lo = peak, hi = peak;

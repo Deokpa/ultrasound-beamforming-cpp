@@ -435,7 +435,10 @@ int cmd_sparrow(const Args& a) {
     // Lateral profile through the targets: envelope maximum over +-lambda in depth per column. The
     // image is beamformed over +-2 mm so that axial filters (F-DMAS) and kernels (SLSC) see their
     // full context.
-    auto profile = [&](const std::vector<double>& xs, const Combiner& comb, std::vector<double>& xg) {
+    // `peaks` (optional) receives the number of local maxima above -6 dB within lambda/2 of the pair
+    // laterally and +-lambda in depth (count_peaks): 2 for a clean pair, more for a broken-up image.
+    auto profile = [&](const std::vector<double>& xs, const Combiner& comb, std::vector<double>& xg,
+                       std::size_t* peaks = nullptr) {
         const double half = 0.5 * (xs.size() > 1 ? xs[1] - xs[0] : 0.0) + 1.5e-3;
         const Grid g = Grid::uniform(-half, half, lambda / 40, z0 - 2e-3, z0 + 2e-3, lambda / 16);
         std::vector<double> zs(xs.size(), z0);
@@ -443,6 +446,10 @@ int cmd_sparrow(const Args& a) {
         Acquisition acq = simulate(point_phantom(xs, zs), sp);
         if (std::isfinite(snr)) add_awgn(acq, snr, seed);
         const Image env = detect(beamform(acq, g, comb, bp), comb);
+        if (peaks) {
+            const double xr = xs.back() + lambda / 2, zc = 0.5 * (zs.front() + zs.back());
+            *peaks = count_peaks(env, g, -xr, xr, zc - lambda, zc + lambda, 0.5);
+        }
         std::vector<double> p(g.nx());
         for (std::size_t ix = 0; ix < g.nx(); ++ix)
             for (std::size_t iz = 0; iz < g.nz(); ++iz)
@@ -471,7 +478,7 @@ int cmd_sparrow(const Args& a) {
     };
 
     std::ofstream csv(get(a, "out", "sparrow.csv"));
-    csv << "method,z_mm,dphase_deg,snr_db,fwhm_lat_mm,sparrow_mm,dip19_mm,sparrow_over_fwhm,single_target_lobe_dip\n";
+    csv << "method,z_mm,dphase_deg,snr_db,fwhm_lat_mm,sparrow_mm,dip19_mm,sparrow_over_fwhm,single_target_lobe_dip,peaks_at_dip19\n";
     std::cout << "depth " << z0 * 1e3 << " mm, " << sp.angles_deg.size() << " plane waves, f-number " << bp.f_number
               << ", phase " << dphase << " deg, SNR " << snr << " dB, bisection to " << tol * 1e6 << " um\n";
     for (const auto& m : methods) {
@@ -487,11 +494,13 @@ int cmd_sparrow(const Args& a) {
         const double nan = std::numeric_limits<double>::quiet_NaN();
         const double sparrow = self_dip < 1e-3 ? threshold(*comb, 1e-3) : nan;
         const double rayleigh = threshold(*comb, ray);
+        std::size_t peaks = 0;
+        if (std::isfinite(rayleigh)) profile({-rayleigh / 2, rayleigh / 2}, *comb, xg, &peaks);
         csv << m << ',' << json_num(z0 * 1e3) << ',' << json_num(dphase) << ',' << (std::isfinite(snr) ? json_num(snr) : "inf")
             << ',' << json_num(fw * 1e3) << ',' << json_num(sparrow * 1e3) << ',' << json_num(rayleigh * 1e3)
-            << ',' << json_num(sparrow / fw) << ',' << json_num(self_dip) << '\n';
+            << ',' << json_num(sparrow / fw) << ',' << json_num(self_dip) << ',' << peaks << '\n';
         std::cout << "  " << m << ": FWHM " << fw * 1e3 << " mm, Sparrow " << sparrow * 1e3 << " mm, "
-                  << ray * 100 << " % dip " << rayleigh * 1e3 << " mm\n" << std::flush;
+                  << ray * 100 << " % dip " << rayleigh * 1e3 << " mm (" << peaks << " maxima)\n" << std::flush;
     }
     return 0;
 }

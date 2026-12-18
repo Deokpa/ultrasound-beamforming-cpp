@@ -225,6 +225,104 @@ TEST(MinimumVariance, ResolvesTwoPointsThatDasMerges) {
     EXPECT_LT(eig, -3.0);
 }
 
+namespace {
+// Interleaved I/Q channels (as with_quadrature() delivers them) with all apodization weights 1.
+PixelChannels iq_pixel(const std::vector<std::complex<double>>& x, std::vector<float>& s, std::vector<float>& w) {
+    s.clear();
+    w.clear();
+    for (const auto& v : x) {
+        s.push_back(static_cast<float>(v.real()));
+        s.push_back(static_cast<float>(v.imag()));
+        w.push_back(1.0f);
+        w.push_back(1.0f);
+    }
+    return PixelChannels{s, w, 2 * x.size()};
+}
+
+// Reference complex MV with Gaussian elimination on std::complex: |w^H xbar|.
+double mv_iq_reference(const std::vector<std::complex<double>>& x, double frac, double delta) {
+    using C = std::complex<double>;
+    const std::size_t m = x.size(), l = static_cast<std::size_t>(std::lround(frac * m)), k = m - l + 1;
+    std::vector<C> r(l * l), xbar(l), y(l, C(1.0));
+    for (std::size_t s0 = 0; s0 < k; ++s0)
+        for (std::size_t i = 0; i < l; ++i) {
+            xbar[i] += x[s0 + i] / static_cast<double>(k);
+            for (std::size_t j = 0; j < l; ++j) r[i * l + j] += x[s0 + i] * std::conj(x[s0 + j]) / static_cast<double>(k);
+        }
+    double tr = 0.0;
+    for (std::size_t i = 0; i < l; ++i) tr += r[i * l + i].real();
+    for (std::size_t i = 0; i < l; ++i) r[i * l + i] += delta * tr / static_cast<double>(l);
+    for (std::size_t c = 0; c < l; ++c) // no pivoting needed: Hermitian positive definite
+        for (std::size_t i = c + 1; i < l; ++i) {
+            const C f = r[i * l + c] / r[c * l + c];
+            for (std::size_t j = c; j < l; ++j) r[i * l + j] -= f * r[c * l + j];
+            y[i] -= f * y[c];
+        }
+    for (std::size_t i = l; i-- > 0;) {
+        for (std::size_t j = i + 1; j < l; ++j) y[i] -= r[i * l + j] * y[j];
+        y[i] /= r[i * l + i];
+    }
+    C den(0.0), out(0.0);
+    for (std::size_t i = 0; i < l; ++i) { den += y[i]; out += std::conj(y[i]) * xbar[i]; }
+    return std::abs(out) / den.real();
+}
+} // namespace
+
+TEST(MinimumVarianceIq, CoherentChannelsGiveTheirAmplitudeAtAnyPhase) {
+    std::vector<float> s, w;
+    const auto mv = make_combiner("mv_iq");
+    for (double phi : {0.0, 0.7, 2.0, -2.9}) {
+        const std::vector<std::complex<double>> x(40, std::polar(0.6, phi));
+        EXPECT_NEAR(mv->combine(iq_pixel(x, s, w)), 0.6, 1e-5) << phi;
+    }
+}
+
+TEST(MinimumVarianceIq, MatchesAComplexSolverAndIgnoresACommonPhase) {
+    // Random analytic channels: the real 2L x 2L embedding must equal the complex solution, and
+    // a common phase rotation of all channels must not change the output (it does for real MV).
+    std::mt19937 rng(7);
+    std::normal_distribution<double> g;
+    std::vector<float> s, w;
+    const auto mv = make_combiner("mv_iq");
+    for (std::size_t m : {9u, 24u, 61u}) {
+        std::vector<std::complex<double>> x(m);
+        for (auto& v : x) v = {g(rng), g(rng)};
+        const double ref = mv_iq_reference(x, 0.5, 0.01);
+        EXPECT_NEAR(mv->combine(iq_pixel(x, s, w)), ref, 1e-4 * ref) << m;
+        for (auto& v : x) v *= std::polar(1.0, 1.3);
+        EXPECT_NEAR(mv->combine(iq_pixel(x, s, w)), ref, 1e-4 * ref) << m;
+    }
+}
+
+TEST(MinimumVarianceIq, TwoTargetsInQuadratureStayTwoTargets) {
+    // Second target lambda/8 deeper (90 degrees two-way), 0.2 mm apart laterally. Real-valued MV
+    // breaks this pair into several maxima, one of them between the targets; MV on the analytic
+    // signal shows two, near the targets (docs/validation.md section 3.1).
+    // Geometry of `usbf sparrow`: default probe (128 elements, 11 plane waves), 27.5 mm.
+    const double z0 = 27.5e-3, sep = 0.2e-3;
+    SimParams sp;
+    sp.angles_deg = {-10.0, -8.0, -6.0, -4.0, -2.0, 0.0, 2.0, 4.0, 6.0, 8.0, 10.0};
+    sp.max_depth = z0 + 2e-3;
+    const double lambda = sp.c / sp.f0;
+    const Acquisition acq = simulate(point_phantom({-sep / 2, sep / 2}, {z0, z0 + lambda / 8}), sp);
+    const Grid g = Grid::uniform(-0.5e-3, 0.5e-3, lambda / 40, z0 - 1e-3, z0 + 1e-3, lambda / 16);
+    const double zc = z0 + lambda / 16;
+    auto peaks = [&](const char* m, Image& env) {
+        const auto cm = make_combiner(m);
+        env = detect(beamform(acq, g, *cm), *cm);
+        return count_peaks(env, g, -sep / 2 - lambda / 2, sep / 2 + lambda / 2, zc - lambda, zc + lambda, 0.5);
+    };
+    Image env, env_rf;
+    const std::size_t n_rf = peaks("mv", env_rf), n_iq = peaks("mv_iq", env);
+    EXPECT_GT(n_rf, 2u);
+    EXPECT_EQ(n_iq, 2u);
+    std::vector<double> prof(g.nx(), 0.0);
+    for (std::size_t ix = 0; ix < g.nx(); ++ix)
+        for (std::size_t iz = 0; iz < g.nz(); ++iz)
+            if (std::abs(g.z[iz] - zc) <= lambda) prof[ix] = std::max(prof[ix], static_cast<double>(env.at(ix, iz)));
+    EXPECT_GT(pair_dip(prof, g.x, sep), 0.19);
+}
+
 TEST(MinimumVariance, EigenspaceProjectionLowersTheBackground) {
     const double z0 = 20e-3;
     const Acquisition acq = simulate(point_phantom({0.0}, {z0}), small_probe(Mode::PlaneWave));

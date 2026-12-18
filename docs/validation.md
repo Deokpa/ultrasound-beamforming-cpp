@@ -75,6 +75,7 @@ each combiner as written in its paper, and runs on the C++ image grid around eve
 | DMAS | 0.735 | 0.733 | −20 dB (edge of window; median −51 to −73 dB) |
 | F-DMAS | 0.664 | 0.664 | −84 dB |
 | MV | 0.222 | 0.225 | −20 dB (isolated pixels; median −86 dB, 99th percentile −39 dB) |
+| MV (I/Q) | 0.115 | 0.116 | −25 dB (isolated pixels, as for MV) |
 | EIGMV | 0.223 | 0.226 | −20 dB (isolated pixels; median −90 dB, 99th percentile −41 dB) |
 | SLSC | 1.956 | 1.956 | −132 dB |
 
@@ -120,6 +121,7 @@ README are not artefacts of the C++ implementation.
 | p-DAS | (Σ sign·\|v\|^(1/p))^p with sign restored | Prakash eq. 7 |
 | DMAS / F-DMAS | Σ_{i<j} sign(v_i v_j)√\|v_i v_j\|; F-DMAS adds a band-pass at 2 f0 | Matrone et al. 2015; Prakash eq. 8 |
 | MV / EIGMV | Subarray L = M/2, loading 0.01·tr(R)/L, a = 1; EIGMV keeps λ ≥ 0.5 λmax | Synnevåg et al. 2007; Asl & Mahloojifar 2010 |
+| MV (I/Q) | Same on the delayed analytic signal: Hermitian R, output \|wᴴx̄\| | Holfort et al. 2009 (MV as narrowband, complex weights) |
 | SLSC | Σ_{m=1..M} mean normalised correlation at lag m, M = 0.2 N, kernel ≈ 1 λ | Lediju et al. 2011; Prakash eq. 11 |
 
 Deliberate deviations from the papers:
@@ -200,6 +202,7 @@ Two levels are reported:
 | DMAS | 0.560 | 0.477 | 0.598 | 1.07 | 0 |
 | F-DMAS | 0.588 | – | 0.555 | 0.94 | 5.2 % |
 | MV | 0.148 | – | 0.327 | **2.20** | 1.8 % |
+| MV (I/Q) | 0.047 | 0.208 | 0.238 | **5.09** | 0 |
 | EIGMV | 0.149 | – | 0.335 | **2.25** | 1.9 % |
 | SLSC | 1.614 | – | 0.752 | **0.47** | 4.6 % |
 
@@ -221,7 +224,7 @@ Findings:
   MV may also be set up differently (subarray length, loading). This disagreement stays open.
 * **SLSC is the opposite case.** Its FWHM (1.61 mm) is wide because the coherence is computed over
   an axial kernel, but two targets are separated at 0.75 mm, about the same distance as DAS.
-* **Sparrow (dip > 0.1 %) is fragile for nonlinear methods.** Seven of the 14 methods show a small
+* **Sparrow (dip > 0.1 %) is fragile for nonlinear methods.** Seven of the 15 methods show a small
   dip (1–5 %) inside the main lobe of a single target, so Sparrow's limit is not defined for them.
   For DAS+CF the dip is not monotonic in *s*: a 0.1–1 % dip appears at 0.26 mm, but 19 % is only
   reached at 0.62 mm. Prakash et al. report Sparrow for all methods; whether their
@@ -248,9 +251,13 @@ Separation (mm) at which the dip reaches 19 %:
 | DAS+PCF | 0.505 | 0.498 | 0.507 | 0.274 | 0.085 | 0.498 | 0.492 | 0.476 |
 | DAS+JCF | 0.683 | 0.680 | 0.683 | 0.487 | 0.108 | 0.686 | 0.697 | 0.702 |
 | F-DMAS | 0.555 | 0.552 | 0.556 | 0.344 | 0.209 | 0.555 | 0.555 | 0.536 |
-| MV | 0.327 | 0.346 | 0.313 | 0.034 | 0.041 | 0.333 | 0.391 | 0.303 |
-| EIGMV | 0.335 | 0.354 | 0.323 | 0.034 | 0.041 | 0.341 | 0.407 | 0.318 |
+| MV | 0.327 | 0.346 | 0.313 | 0.034\* | 0.041\* | 0.333 | 0.391 | 0.303 |
+| MV (I/Q) | 0.238 | 0.272 | 0.221 | 0.135 | 0.015 | 0.251 | 0.281 | 0.366 |
+| EIGMV | 0.335 | 0.354 | 0.323 | 0.034\* | 0.041\* | 0.341 | 0.407 | 0.318 |
 | SLSC | 0.752 | 0.686 | 0.745 | 0.863 | 0.947 | 0.677 | 0.600 | 0.582 |
+
+\* Not a resolution: the real-valued MV image of these pairs breaks up into several maxima (see
+"MV at 90°" below).
 
 * **Depth:** the dynamic f-number keeps the aperture proportional to depth, so the separation of
   the linear and coherence-weighted methods does not change from 15 to 40 mm (DAS 0.748–0.749 mm).
@@ -263,11 +270,39 @@ Separation (mm) at which the dip reaches 19 %:
   therefore only comparable when the targets' relative phase is known.
   * Prakash et al. image photoacoustic absorbers, whose relative phase is not controlled in the
     same way. This is one more condition that differs from theirs.
-* **MV at 90° and 180° is unverified.** MV and EIGMV report a 19 % dip at 0.034 mm (90°), a
-  quarter of their FWHM. This could be the known ability of Capon beamforming to resolve sources
-  that are not in phase. It could also be an artefact of the profile, which takes the maximum
-  over ±λ in depth while the targets sit 37 µm apart in depth. It has not been checked, so it is
-  not used as a resolution claim.
+* **MV at 90°: the 0.034 mm was an artefact of real-valued MV, not resolution.** This was the
+  open item of the previous version.
+  * *The C++ result is what the method gives.* The independent NumPy MV (`methods_check.py`, real
+    RF samples) on the same channel data gives the same 21 % dip at s = 34 µm as the C++ code.
+  * *The image is not two targets.* `count_peaks` counts the local maxima above −6 dB within λ/2
+    of the pair and ±λ in depth (`peaks_at_dip19` in the CSV). The MV image of the 90° pair at
+    34 µm has 8 such maxima, spread over 180 µm in depth. One of them is the brightest pixel, and
+    none sits on a target. The profile, which takes the maximum over depth per column, finds a dark
+    column between two of these fragments. The in-phase pair breaks up too (7 maxima at 0.327 mm;
+    at 0.35 mm the brightest pixel lies midway between the targets). Its numbers are less extreme,
+    but they come from the same kind of image, so the MV (I/Q) row is the one to compare.
+  * *Why.* Capon's beamformer is a narrowband method with complex weights. Holfort et al. (2009)
+    apply it per frequency subband for that reason. Our `mv` uses one real RF sample per channel.
+    Its covariance then depends on the instantaneous phase of each echo at that depth, so two
+    overlapping echoes that are not in phase give weights that change sign from pixel to pixel.
+    A single target is not affected, because there is only one echo phase.
+  * *The fix: MV on the analytic signal* (`mv_iq`, [adaptive.md](adaptive.md#mv-on-the-analytic-signal-mv_iq)).
+    It uses the Hilbert-transformed channels, a Hermitian covariance and |wᴴx̄| as the envelope.
+    Its output does not depend on a common phase of the channels (unit test). The 90° pair has 2
+    maxima, one near each target, and is separated at 0.135 mm. That is 0.57× its in-phase
+    distance, the same direction as DAS (0.79×) and CF (0.66×).
+  * At 180° every amplitude method separates the targets far below its FWHM, because the echoes
+    cancel midway. MV (I/Q) does so at 15 µm.
+  * The peak count is not a general criterion. Coherence weights (CF, JCF, SCF), pDAS/DMAS and
+    SLSC also have several maxima in the window, from ripple inside the main lobe (`lobe_dip`) and
+    close side lobes, mostly at the targets' depth. Only for MV do the maxima spread in depth and
+    take the brightest pixel off the targets.
+* **MV (I/Q) resolves best, so the ranking against Prakash's does not change.** In phase, MV (I/Q)
+  separates two targets at 0.238 mm, against 0.327 mm for real-valued MV and 0.748 mm for DAS. Its
+  single-point FWHM (0.047 mm noise-free) is 5× smaller than that, so FWHM overstates its
+  resolution even more than for real-valued MV. Under noise it degrades faster than real-valued
+  MV: 0.366 mm at −30 dB, and the image has 20 maxima there. On the Field II wires its FWHM is
+  0.115 mm (MV 0.222), but its speckle is as poor as MV's (gCNR 0.73) and it costs ~26× DAS.
 * **SLSC is the reverse.** SLSC images coherence, not amplitude, so the antiphase null between the
   targets does not show up and separation gets worse (0.75 → 0.95 mm). Noise lowers the coherence
   between the targets more than on them, so SLSC separates them earlier as noise grows
@@ -278,7 +313,8 @@ Separation (mm) at which the dip reaches 19 %:
     of 0.391 mm, so the MV values carry about ±0.04 mm of noise.
   * MV stays the best method under every noise level tried.
 * **Net effect on the Prakash disagreement.** Depth and noise do not reverse the ranking: MV
-  remains about 2× better than DAS in two-point separation. The relative phase of the targets
+  remains about 2× better than DAS in two-point separation, and MV on the analytic signal about
+  3× (0.238 vs 0.748 mm). The relative phase of the targets
   changes the amplitude methods' results 2.7–8× between in phase and antiphase, so it is the most likely of the tested conditions to
   explain a different ranking. Testing that would need Prakash's photoacoustic source model (open
   item).
@@ -358,7 +394,7 @@ arXiv:2012.00151, Table I (PICMUS simulation, 1 and 75 transmits; the table stat
 | Check | Status | What it needs |
 |---|---|---|
 | PICMUS benchmark data (in-silico resolution and contrast phantoms) with published DAS reference values | Done (§3.2): DAS lateral/axial FWHM 0.76/0.41 mm at 1 transmit and 0.56/0.42 mm at 75, against published 0.74–0.82/0.40 and 0.56/0.40; peaks within 0.04 mm laterally; method rankings as on the Field II data | PICMUS experimental and in vivo data (not tried yet) |
-| Two-point resolution at other depths, with noise, and with non-coherent targets | Done (§3.1): depth and noise do not change the ranking; relative target phase changes the amplitude methods' results 2.7–8×; MV's result at 90°/180° is unverified | Photoacoustic source model of Prakash et al. (PA mode, k-Wave) to test the phase explanation |
+| Two-point resolution at other depths, with noise, and with non-coherent targets | Done (§3.1): depth and noise do not change the ranking; relative target phase changes the amplitude methods' results 2.7–8×. MV's 0.034 mm at 90° was an artefact of real-valued MV (the image breaks up into 8 maxima, NumPy gives the same); MV on the analytic signal (`mv_iq`) gives 2 clean maxima and 0.135 mm | Photoacoustic source model of Prakash et al. (PA mode, k-Wave) to test the phase explanation |
 | Photoacoustic mode on Prakash's geometry (L7-4, 27.5 mm, k-Wave) | Planned | k-Wave run on a PC with MATLAB |
 | Stolt f-k migration (Garcia 2013) vs DAS, independent NumPy implementation | Done, [fkmig.md](fkmig.md): NumPy vs C++ −40 dB, peaks within 18 µm of DAS. The CNR gap was mostly missing apodization: with the same Hann f# 1.5 window, CNR 2.93 vs 3.04 and gCNR 0.960 vs 0.962, comparable as in the paper; beyond f# ~1 the ERM approximation leaves f-k behind DAS | – |
 | JCF gCNR gain (Khetan & Mertz 2025) | Angles and a simulated aberrating layer tested, [jcf.md](jcf.md#aberration-near-field-phase-screen): with the paper's 75 angles over ±24°, JCF beats DAS in every realisation and the gain grows with aberration (+0.011 → +0.030 mean at 50 ns RMS, at most +0.063), while CF loses; the direction matches the paper, the size is smaller | Data with reverberation clutter (PICMUS in vivo or experimental) |
