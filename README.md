@@ -154,20 +154,20 @@ Full numbers: [docs/benchmarks.md](docs/benchmarks.md).
 <!-- results-table:begin -->
 | Method | Lateral FWHM [mm] | Axial FWHM [mm] | SBR | CNR | gCNR | Time [s] |
 |---|---|---|---|---|---|---|
-| DAS | 0.861 | 0.236 | 105.6 | 3.04 | 0.96 | 0.28 |
-| DAS+CF | 0.693 | 0.236 | 857.5 | 3.05 | 0.96 | 0.28 |
-| DAS+GCF | 0.840 | 0.235 | 640.2 | 3.59 | 0.98 | 0.41 |
-| DAS+JCF | 0.493 | 0.194 | 20984.2 | 1.09 | 0.96 | 2.03 |
-| DAS+PCF | 0.479 | 0.231 | 652.5 | 2.98 | 0.96 | 0.92 |
-| DAS+SCF | 0.501 | 0.213 | 400.1 | 1.97 | 0.89 | 0.28 |
-| DAS+SNRD | 0.713 | 0.237 | 768.5 | 2.62 | 0.95 | 0.28 |
-| pDAS (p=2) | 0.652 | 0.238 | 501.0 | 3.21 | 0.97 | 0.44 |
-| pDAS (p=3) | 0.591 | 0.237 | 646.7 | 1.86 | 0.91 | 0.43 |
-| DMAS | 0.735 | 0.084 | 35.0 | 1.16 | 0.63 | 0.28 |
+| DAS | 0.861 | 0.236 | 105.6 | 3.04 | 0.96 | 0.23 |
+| DAS+CF | 0.693 | 0.236 | 857.5 | 3.05 | 0.96 | 0.25 |
+| DAS+GCF | 0.840 | 0.235 | 640.2 | 3.59 | 0.98 | 0.38 |
+| DAS+JCF | 0.493 | 0.194 | 20984.3 | 1.09 | 0.96 | 1.46 |
+| DAS+PCF | 0.479 | 0.231 | 652.5 | 2.98 | 0.96 | 1.13 |
+| DAS+SCF | 0.501 | 0.213 | 400.1 | 1.97 | 0.89 | 0.36 |
+| DAS+SNRD | 0.713 | 0.237 | 768.5 | 2.62 | 0.95 | 0.33 |
+| pDAS (p=2) | 0.652 | 0.238 | 501.0 | 3.21 | 0.97 | 0.58 |
+| pDAS (p=3) | 0.591 | 0.237 | 646.7 | 1.86 | 0.91 | 0.45 |
+| DMAS | 0.735 | 0.084 | 35.0 | 1.16 | 0.63 | 0.26 |
 | F-DMAS | 0.664 | 0.227 | 358.7 | 2.88 | 0.96 | 0.33 |
-| MV | 0.222 | 0.135 | 40.0 | 1.61 | 0.76 | 1.99 |
-| EIGMV | 0.223 | 0.141 | 126.2 | 2.85 | 0.94 | 35.17 |
-| SLSC | 1.950 | 1.786 | 72.3 | 10.11 | 1.00 | 0.80 |
+| MV | 0.222 | 0.135 | 40.0 | 1.61 | 0.76 | 2.03 |
+| EIGMV | 0.223 | 0.141 | 126.2 | 2.85 | 0.94 | 43.29 |
+| SLSC | 1.950 | 1.786 | 72.3 | 10.11 | 1.00 | 0.90 |
 <!-- results-table:end -->
 
 ![Point targets](docs/results/fieldii_points.png)
@@ -180,8 +180,9 @@ Observations so far:
   speckle, so CNR/gCNR drop below DAS, while CF, pDAS (p=2) and F-DMAS keep gCNR ≈ 0.96.
 * The adaptive MV beamformer narrows the main lobe 3.9× (0.86 → 0.22 mm) but, without temporal
   averaging, raises the background and loses cyst contrast (gCNR 0.76). Projecting its weights on
-  the signal subspace (EIGMV) keeps the resolution and restores gCNR to 0.94, at ~125× the cost of
-  DAS with the v3 kernel (35.2 s vs 0.28 s in the run behind the table). Details: [docs/adaptive.md](docs/adaptive.md).
+  the signal subspace (EIGMV) keeps the resolution and restores gCNR to 0.94, at roughly 150–190× the cost of
+  DAS with the v3 kernel (43.3 s vs 0.23 s in the run behind the table, 35.2 s vs 0.28 s in the one
+  before; the VM's timing noise). Details: [docs/adaptive.md](docs/adaptive.md).
 * SLSC images coherence instead of amplitude: cysts become black (CNR 10.1 vs 3.0 for DAS,
   gCNR 1.00) and channel noise is suppressed (synthetic cyst at 0 dB channel SNR: gCNR 0.75 vs
   0.50), but a point target is 2.3× wider because every echo of a single scatterer is coherent.
@@ -198,7 +199,7 @@ Observations so far:
 * The phase coherence factor (PCF) uses only the phases of the delayed analytic channels (a
   Hilbert-transformed copy of every channel goes through the same delay engine). It gives the
   narrowest main lobe of the coherence factors (0.48 mm, SCF 0.50, CF 0.69) and keeps the DAS cyst
-  CNR (2.98) and gCNR (0.96), where its 1-bit version SCF drops to CNR 1.97. It costs 3.8× DAS.
+  CNR (2.98) and gCNR (0.96), where its 1-bit version SCF drops to CNR 1.97. It costs about 4–5× DAS (Hilbert transform plus the I/Q channel pair).
   Details: [docs/pcf.md](docs/pcf.md).
 * The joint coherence factor (JCF, α = 2) is the only method here that keeps the transmits apart:
   each delayed analytic sample s_mn (transmit m, element n) is weighted by the coherence of its
@@ -212,7 +213,7 @@ Observations so far:
   the only coherence weight that does not lose gCNR against DAS (0.920 vs 0.907; CF 0.879). With a
   simulated aberrating layer, the gain grows with the aberration and holds in every realisation
   (mean +0.030, at most +0.063 at 50 ns RMS), while CF loses. The direction matches the paper, but
-  the size is smaller, and CF is better under channel noise. It costs ~7× DAS (per-transmit engine with delay tables; was ~26× with per-sample delays). Details: [docs/jcf.md](docs/jcf.md).
+  the size is smaller, and CF is better under channel noise. It costs ~6× DAS (per-transmit engine with delay tables, depth tiles and AVX2; ~26× with per-sample delays). Details: [docs/jcf.md](docs/jcf.md).
 * Unfiltered DMAS is kept on purpose: its baseband (DC) term smears every target axially, which is
   why the band-pass of F-DMAS around 2 f0 is required in pulse-echo ultrasound.
 

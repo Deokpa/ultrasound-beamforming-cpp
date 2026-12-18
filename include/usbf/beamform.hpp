@@ -69,6 +69,8 @@ struct TransmitChannels {
     std::size_t n_tx = 0;
     std::size_t n_elem = 0;
     std::size_t n_active = 0;  // number of elements with w > 0
+    std::size_t stride = 1;    // distance between consecutive entries: s[(m * n_elem + e) * stride]
+    float at(std::size_t m, std::size_t e) const { return s[(m * n_elem + e) * stride]; }
 };
 
 class Combiner {
