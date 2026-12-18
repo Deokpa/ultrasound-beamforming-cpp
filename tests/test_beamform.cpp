@@ -697,3 +697,71 @@ TEST(TwoPoint, DynamicFNumberKeepsTheSeparationIndependentOfDepth) {
     const double s = 0.8e-3;
     EXPECT_NEAR(das_pair_dip(s, 12e-3, 0.0), das_pair_dip(s, 24e-3, 0.0), 0.08);
 }
+
+// ---- Near-field phase screen (SimParams::aberration_rms_s) ----
+
+TEST(Aberration, ScreenHasTheRequestedRmsAndCorrelation) {
+    SimParams p;
+    p.aberration_rms_s = 40e-9;
+    p.aberration_corr_m = 3e-3;  // about 10 elements
+    const auto s = aberration_screen(p);
+    ASSERT_EQ(s.size(), p.n_elem);
+    double mean = 0, ss = 0, lag1 = 0;
+    for (std::size_t i = 0; i < s.size(); ++i) {
+        mean += s[i];
+        ss += s[i] * s[i];
+        if (i + 1 < s.size()) lag1 += s[i] * s[i + 1];
+    }
+    EXPECT_NEAR(mean / s.size(), 0.0, 1e-15);
+    EXPECT_NEAR(std::sqrt(ss / s.size()), 40e-9, 1e-12);
+    EXPECT_GT(lag1 / ss, 0.9);  // neighbouring elements see almost the same delay
+    p.aberration_rms_s = 0;
+    EXPECT_TRUE(aberration_screen(p).empty());
+}
+
+TEST(Aberration, ShiftsEachEchoByTheScreenOnBothPaths) {
+    SimParams p = small_probe(Mode::PlaneWave);
+    p.angles_deg = {0.0};
+    const double z0 = 15e-3;
+    const Acquisition clean = simulate(point_phantom({0.0}, {z0}), p);
+    p.aberration_rms_s = 30e-9;
+    const Acquisition ab = simulate(point_phantom({0.0}, {z0}), p);
+    const auto screen = aberration_screen(p);
+    // Transmit ray at 0 deg leaves the array at x = 0, between the two centre elements.
+    const std::size_t mid = p.n_elem / 2;
+    const double s_tx = 0.5 * (screen[mid - 1] + screen[mid]);
+    for (std::size_t e : {std::size_t{5}, std::size_t{20}, std::size_t{40}, std::size_t{60}}) {
+        // Cross-correlation peak with parabolic interpolation: delay of ab relative to clean.
+        const float* a = clean.channel(0, e);
+        const float* b = ab.channel(0, e);
+        const long long n = static_cast<long long>(clean.n_samp), max_lag = 10;
+        std::vector<double> xc;
+        for (long long lag = -max_lag; lag <= max_lag; ++lag) {
+            double acc = 0;
+            for (long long i = 0; i < n; ++i)
+                if (i + lag >= 0 && i + lag < n) acc += static_cast<double>(a[i]) * b[i + lag];
+            xc.push_back(acc);
+        }
+        const auto k = static_cast<std::size_t>(std::max_element(xc.begin(), xc.end()) - xc.begin());
+        ASSERT_GT(k, 0u);
+        ASSERT_LT(k + 1, xc.size());
+        const double d = 0.5 * (xc[k - 1] - xc[k + 1]) / (xc[k - 1] - 2 * xc[k] + xc[k + 1]);
+        const double shift = (static_cast<double>(k) - max_lag + d) / p.fs;
+        EXPECT_NEAR(shift, screen[e] + s_tx, 2e-9) << "element " << e;
+    }
+}
+
+TEST(Aberration, DefocusesDas) {
+    SimParams p = small_probe(Mode::PlaneWave);
+    const double z0 = 16e-3;
+    const Acquisition clean = simulate(point_phantom({0.0}, {z0}), p);
+    p.aberration_rms_s = 50e-9;
+    const Acquisition ab = simulate(point_phantom({0.0}, {z0}), p);
+    const Grid g = local_grid(0.0, z0, clean.wavelength());
+    const auto das = make_combiner("das");
+    const Image e0 = detect(beamform(clean, g, *das), *das), e1 = detect(beamform(ab, g, *das), *das);
+    const auto r0 = measure_psf(e0, g, 0.0, z0, 1e-3), r1 = measure_psf(e1, g, 0.0, z0, 1e-3);
+    ASSERT_TRUE(r0.valid && r1.valid);
+    EXPECT_LT(*std::max_element(e1.data.begin(), e1.data.end()), 0.9f * *std::max_element(e0.data.begin(), e0.data.end()));
+    EXPECT_GT(r1.fwhm_lateral, r0.fwhm_lateral);
+}

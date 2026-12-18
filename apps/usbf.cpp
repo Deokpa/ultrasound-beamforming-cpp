@@ -1,6 +1,7 @@
 // usbf: command-line front end.
 //
 //   usbf simulate --phantom points|cyst --out data.h5 [--mode pw|pa] [--angles -10:2:10] [--snr 20]
+//                 [--aberration 25e-9] [--aberr-corr 3e-3] [--aberr-seed 1]   near-field delay screen
 //   usbf run --in data.h5 --out results/<name> [--methods das,das_cf,...,fkmig,fkmig_apod] [--fnum 1.5] [--apod hann] [--dr 60]
 //   usbf noise --in data.h5 --out noise.csv [--snr inf,30,20,10,0,-10] [--seeds 3] [--methods ...]
 //                                                      AWGN robustness sweep, one CSV row per run
@@ -95,6 +96,9 @@ int cmd_simulate(const Args& a) {
     if (a.count("snr")) p.snr_db = std::stod(a.at("snr"));
     p.attenuation_db_cm_mhz = std::stod(get(a, "atten", "0"));
     p.seed = std::stoull(get(a, "seed", "1"));
+    p.aberration_rms_s = std::stod(get(a, "aberration", "0"));       // RMS delay of the phase screen [s]
+    p.aberration_corr_m = std::stod(get(a, "aberr-corr", "3e-3"));   // its correlation length [m]
+    p.aberration_seed = std::stoull(get(a, "aberr-seed", "1"));
     const std::string phantom = get(a, "phantom", "points");
 
     std::vector<Scatterer> sc;

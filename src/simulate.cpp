@@ -1,11 +1,43 @@
 #include "usbf/simulate.hpp"
 #include "usbf/beamform.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <numbers>
 #include <random>
 
 namespace usbf {
+
+std::vector<double> aberration_screen(const SimParams& p) {
+    if (p.aberration_rms_s <= 0.0 || p.n_elem == 0) return {};
+    // White Gaussian noise per element, smoothed by a Gaussian of the correlation length, then scaled
+    // to the requested RMS (after removing the mean, which is only a time shift).
+    std::mt19937_64 rng(p.aberration_seed + 7919);
+    std::normal_distribution<double> nd(0.0, 1.0);
+    std::vector<double> white(p.n_elem), s(p.n_elem, 0.0);
+    for (double& v : white) v = nd(rng);
+    const double sig = std::max(p.aberration_corr_m / p.pitch, 1e-6);  // in elements
+    const auto half = static_cast<long long>(std::ceil(3.0 * sig));
+    for (long long i = 0; i < static_cast<long long>(p.n_elem); ++i) {
+        double acc = 0.0, wsum = 0.0;
+        for (long long k = -half; k <= half; ++k) {
+            const long long j = i + k;
+            if (j < 0 || j >= static_cast<long long>(p.n_elem)) continue;
+            const double w = std::exp(-0.5 * static_cast<double>(k * k) / (sig * sig));
+            acc += w * white[static_cast<std::size_t>(j)];
+            wsum += w;
+        }
+        s[static_cast<std::size_t>(i)] = acc / wsum;
+    }
+    double mean = 0.0;
+    for (double v : s) mean += v;
+    mean /= static_cast<double>(s.size());
+    double ss = 0.0;
+    for (double& v : s) { v -= mean; ss += v * v; }
+    const double rms = std::sqrt(ss / static_cast<double>(s.size()));
+    for (double& v : s) v *= rms > 0 ? p.aberration_rms_s / rms : 0.0;
+    return s;
+}
 
 Acquisition simulate(const std::vector<Scatterer>& scatterers, const SimParams& p) {
     Acquisition acq;
@@ -34,13 +66,28 @@ Acquisition simulate(const std::vector<Scatterer>& scatterers, const SimParams& 
     const double sigma_t = 1.0 / (2.0 * std::numbers::pi * sigma_f);
     const double support = 4.0 * sigma_t;
     const double lambda = p.c / p.f0;
+    const std::vector<double> screen = aberration_screen(p);
+    // Screen value at lateral position x on the array (linear interpolation, clamped at the edges).
+    auto screen_at = [&](double x) {
+        const double u = (x - acq.elem_x.front()) / p.pitch;
+        if (u <= 0.0) return screen.front();
+        if (u >= static_cast<double>(p.n_elem - 1)) return screen.back();
+        const auto i = static_cast<std::size_t>(u);
+        const double f = u - static_cast<double>(i);
+        return screen[i] + f * (screen[i + 1] - screen[i]);
+    };
 
     for (std::size_t tx = 0; tx < n_tx; ++tx) {
         for (std::size_t e = 0; e < p.n_elem; ++e) {
             float* ch = acq.channel(tx, e);
             const double xe = acq.elem_x[e];
             for (const auto& s : scatterers) {
-                const double tof = time_of_flight(acq, tx, s.x, s.z, xe, p.c);
+                double tof = time_of_flight(acq, tx, s.x, s.z, xe, p.c);
+                if (!screen.empty()) {
+                    tof += screen[e];  // receive through the layer at the element
+                    if (p.mode != Mode::Photoacoustic)
+                        tof += screen_at(s.x - s.z * std::tan(acq.angles[tx]));  // transmit ray
+                }
                 // Element directivity (soft baffle): sinc(w sin(phi) / lambda) * cos(phi).
                 const double r = std::hypot(s.x - xe, s.z);
                 const double sin_phi = (s.x - xe) / r, cos_phi = s.z / r;
