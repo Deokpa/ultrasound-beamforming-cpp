@@ -162,7 +162,7 @@ cannot be compared with pulse-echo ultrasound, so this table compares rankings o
 |---|---|---|---|
 | Highest SBR | pDAS, DMAS (★★★★) | DAS+CF 858, pDAS3 647, pDAS 501, F-DMAS 359 | Yes for pDAS. Their images are band-passed after reconstruction, so their DMAS matches our F-DMAS; our unfiltered DMAS is lowest (35) |
 | Lowest SBR | DAS, MV, EIGMV, SLSC (★) | DAS 106, SLSC 72, MV 40 | Yes |
-| Noise tolerance good | pDAS, DMAS, SLSC, GSC, FD | SLSC best (−17 dB), CF/F-DMAS/pDAS 1–2 dB better than DAS | Yes |
+| Noise tolerance good | pDAS, DMAS, SLSC, GSC, FD | SLSC best (−17 dB), CF/F-DMAS/pDAS 1–2 dB better than DAS | Yes, except GSC: with MV's covariance and loading it is the MV solution (images equal to −253 dB), so it shares MV's poor noise tolerance; their GSC settings are not given ([adaptive.md](adaptive.md#generalized-sidelobe-canceller-gsc-eq-12)) |
 | Noise tolerance poor | DAS, MV, EIGMV, TR | MV worst (−0.3 dB), DAS −8.9 dB | Yes |
 | Best resolution | DAS, UBP, pDAS (★★★★, Sparrow) | MV/EIGMV best by FWHM and by two-point dip; DAS and SLSC among the widest by two-point dip | **No** for MV, see below |
 

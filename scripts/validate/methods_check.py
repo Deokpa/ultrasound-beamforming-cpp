@@ -137,6 +137,28 @@ def mv(x, frac=0.5, delta=0.01, gamma=None):
     return wv @ sub.mean(axis=0)
 
 
+def gsc(x, frac=0.5, delta=0.01):
+    """Griffiths & Jim 1982: w = w_q - B w_a, w_q = a / L, w_a = (B^T R B)^-1 B^T R w_q. B is an
+    orthonormal basis of the null space of a^T (scipy.linalg.null_space), not the first-difference
+    matrix of the C++ code: the result must not depend on the choice of B."""
+    from scipy.linalg import null_space
+    m = len(x)
+    if m < 4:
+        return x.mean()
+    L = int(np.clip(round(frac * m), 2, m))
+    K = m - L + 1
+    sub = np.stack([x[k:k + L] for k in range(K)])
+    R = sub.T @ sub / K
+    if np.trace(R) <= 0:
+        return 0.0
+    R += delta * np.trace(R) / L * np.eye(L)
+    a = np.ones(L)
+    wq = a / L
+    B = null_space(a[None, :])                  # L x (L-1), B^T a = 0
+    wa = np.linalg.solve(B.T @ R @ B, B.T @ R @ wq)
+    return (wq - B @ wa) @ sub.mean(axis=0)
+
+
 def mv_iq(x, frac=0.5, delta=0.01, rows=None):
     """MV on the delayed analytic signal x (complex): R = mean_l x_l x_l^H + loading,
     w = R^-1 a / (a^H R^-1 a), output |w^H mean_l x_l| (an envelope). Capon's beamformer is
@@ -193,7 +215,7 @@ def bandpass_2f0(img, dz, f0, c):  # F-DMAS: Gaussian band-pass at 2 f0 along de
     return np.real(np.fft.ifft(np.fft.fft(img, n, axis=1) * h, axis=1))[:, :img.shape[1]]
 
 
-METHODS = ["das", "das_cf", "das_gcf", "das_jcf", "das_pcf", "das_scf", "das_snrd", "pdas", "pdas3", "dmas", "fdmas", "mv", "mv_iq", "mv_iq_ta", "eigmv", "slsc"]
+METHODS = ["das", "das_cf", "das_gcf", "das_jcf", "das_pcf", "das_scf", "das_snrd", "pdas", "pdas3", "dmas", "fdmas", "mv", "mv_iq", "mv_iq_ta", "eigmv", "gsc", "slsc"]
 
 
 def numpy_image(method, st, w, d, dz):
@@ -230,6 +252,9 @@ def numpy_image(method, st, w, d, dz):
                 continue
             if method in ("mv", "eigmv"):
                 out[ix, iz] = mv(s[ix, iz, act], gamma=0.5 if method == "eigmv" else None)
+                continue
+            if method == "gsc":
+                out[ix, iz] = gsc(s[ix, iz, act])
                 continue
             v = (w[ix, iz] * s[ix, iz])[act]
             f = {"das": das, "das_cf": cf, "das_gcf": gcf, "das_scf": scf, "das_snrd": snrd, "pdas": lambda u: pdas(u, 2.0),

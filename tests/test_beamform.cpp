@@ -195,8 +195,37 @@ INSTANTIATE_TEST_SUITE_P(
 TEST(MinimumVariance, UnitGainOnAlignedChannels) {
     // Identical channels: the distortionless constraint w^T 1 = 1 returns the common value.
     std::vector<float> s(32, 0.7f), w(32, 1.0f);
-    for (const char* m : {"mv", "eigmv"})
+    for (const char* m : {"mv", "eigmv", "gsc"})
         EXPECT_NEAR(make_combiner(m)->combine(PixelChannels{s, w, 32}), 0.7f, 1e-5f) << m;
+}
+
+TEST(GeneralizedSidelobeCanceller, EqualsMinimumVariancePerPixel) {
+    // Griffiths & Jim 1982: w = w_q - B w_a with B^T a = 0 is the same constrained minimum as
+    // Capon's w = R^-1 a / (a^T R^-1 a) for the same R. Random channels, several aperture sizes.
+    std::mt19937 rng(7);
+    std::normal_distribution<float> nd;
+    const auto mv = make_combiner("mv"), gsc = make_combiner("gsc");
+    for (std::size_t m : {8u, 17u, 32u, 64u}) {
+        for (int trial = 0; trial < 20; ++trial) {
+            std::vector<float> s(m), w(m, 1.0f);
+            for (auto& v : s) v = nd(rng);
+            const float a = mv->combine(PixelChannels{s, w, m}), b = gsc->combine(PixelChannels{s, w, m});
+            EXPECT_NEAR(b, a, 1e-5f * (1.0f + std::abs(a))) << m << " " << trial;
+        }
+    }
+}
+
+TEST(GeneralizedSidelobeCanceller, ImageMatchesMinimumVariance) {
+    // Same image as MV on simulated points (both in double inside, float output).
+    const Acquisition acq = simulate(point_phantom({-1e-3, 0.5e-3}, {15e-3, 18e-3}), small_probe(Mode::PlaneWave));
+    const Grid g = Grid::uniform(-3e-3, 3e-3, 0.05e-3, 13e-3, 20e-3, acq.wavelength() / 8);
+    const Image a = beamform(acq, g, *make_combiner("mv")), b = beamform(acq, g, *make_combiner("gsc"));
+    float peak = 0.0f, diff = 0.0f;
+    for (std::size_t i = 0; i < a.data.size(); ++i) {
+        peak = std::max(peak, std::abs(a.data[i]));
+        diff = std::max(diff, std::abs(a.data[i] - b.data[i]));
+    }
+    EXPECT_LT(20.0 * std::log10(diff / peak), -80.0);
 }
 
 TEST(MinimumVariance, ResolvesTwoPointsThatDasMerges) {

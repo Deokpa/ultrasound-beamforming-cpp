@@ -311,11 +311,22 @@ private:
 // delayed), minimise the output power with unit gain on the focus. Output = w^T mean_l(x_l).
 // EIGMV keeps the eigenvectors of R with lambda >= gamma * lambda_max and uses w_s = E_s E_s^T w.
 // No temporal (axial) averaging: the combiner sees one depth sample per pixel.
+//
+// GSC (eq. 12; L. J. Griffiths, C. W. Jim, "An alternative approach to linearly constrained
+// adaptive beamforming," IEEE Trans. Antennas Propag. 30(1) 27-34, 1982,
+// doi:10.1109/TAP.1982.1142739) splits the same constrained problem into a fixed and an adaptive
+// path: w = w_q - B w_a, with the quiescent weights w_q = a / L (plain DAS of the subarray), a
+// blocking matrix B whose columns are orthogonal to a (B^T a = 0, here first differences
+// e_i - e_(i+1), so the focus signal cannot leak into the adaptive path), and the unconstrained
+// Wiener solution w_a = (B^T R B)^-1 B^T R w_q, which cancels whatever of the DAS output the
+// blocked channels can predict. For the same R this is algebraically the MV solution (any full-rank
+// B spanning the null space of a gives the same w); computing it this way checks the MV code
+// independently and is the form used for adaptive (LMS) and FPGA implementations.
 class MinimumVariance final : public Combiner {
 public:
-    MinimumVariance(bool eigenspace, double subarray_fraction, double loading, double gamma)
-        : eig_(eigenspace), frac_(subarray_fraction), delta_(loading), gamma_(gamma) {}
-    std::string name() const override { return eig_ ? "eigmv" : "mv"; }
+    MinimumVariance(bool eigenspace, double subarray_fraction, double loading, double gamma, bool gsc = false)
+        : eig_(eigenspace), gsc_(gsc), frac_(subarray_fraction), delta_(loading), gamma_(gamma) {}
+    std::string name() const override { return gsc_ ? "gsc" : eig_ ? "eigmv" : "mv"; }
     float combine(const PixelChannels& px) const override {
         thread_local std::vector<double> x, r, y, xbar, lam, ws;
         x.clear();
@@ -348,6 +359,29 @@ public:
         const double eps = delta_ * tr / static_cast<double>(l);
         for (std::size_t i = 0; i < l; ++i) r[i * l + i] += eps;
 
+        if (gsc_) {
+            // Fixed path w_q = 1/L; adaptive path through B (L x L-1), B[i][c] = d(i,c) - d(i,c+1).
+            thread_local std::vector<double> rq, rb, wa;
+            const std::size_t n = l - 1;
+            rq.assign(l, 0.0);  // R w_q
+            for (std::size_t i = 0; i < l; ++i)
+                for (std::size_t j = 0; j < l; ++j) rq[i] += r[i * l + j] / static_cast<double>(l);
+            rb.assign(n * n, 0.0);  // B^T R B
+            for (std::size_t i = 0; i < n; ++i)
+                for (std::size_t j = 0; j < n; ++j)
+                    rb[i * n + j] = r[i * l + j] - r[i * l + j + 1] - r[(i + 1) * l + j] + r[(i + 1) * l + j + 1];
+            wa.resize(n);  // B^T R w_q
+            for (std::size_t i = 0; i < n; ++i) wa[i] = rq[i] - rq[i + 1];
+            if (!la::cholesky_solve(rb, n, wa)) return static_cast<float>(std::accumulate(xbar.begin(), xbar.end(), 0.0) / l);
+            // w = w_q - B w_a, (B w_a)[i] = wa[i] - wa[i-1]
+            double out = 0.0;
+            for (std::size_t i = 0; i < l; ++i) {
+                const double bw = (i < n ? wa[i] : 0.0) - (i > 0 ? wa[i - 1] : 0.0);
+                out += (1.0 / static_cast<double>(l) - bw) * xbar[i];
+            }
+            return static_cast<float>(out);
+        }
+
         // w = R^-1 1 / (1^T R^-1 1)
         std::vector<double>& rc = ws; // Cholesky destroys its input: keep r for EIGMV
         rc = r;
@@ -372,7 +406,7 @@ public:
         return static_cast<float>(out);
     }
 private:
-    bool eig_;
+    bool eig_, gsc_;
     double frac_, delta_, gamma_;
 };
 
@@ -640,13 +674,14 @@ std::unique_ptr<Combiner> make_combiner(const std::string& name) {
     if (name == "slsc") return std::make_unique<Slsc>(0.2, 8);
     if (name == "mv") return std::make_unique<MinimumVariance>(false, 0.5, 0.01, 0.0);
     if (name == "eigmv") return std::make_unique<MinimumVariance>(true, 0.5, 0.01, 0.5);
+    if (name == "gsc") return std::make_unique<MinimumVariance>(false, 0.5, 0.01, 0.0, true);
     if (name == "mv_iq") return std::make_unique<MinimumVarianceIq>(0.5, 0.01);
     if (name == "mv_iq_ta") return std::make_unique<MinimumVarianceIq>(0.5, 0.01, 8);
     throw std::invalid_argument("unknown beamforming method: " + name);
 }
 
 std::vector<std::string> available_methods() {
-    return {"das", "das_cf", "das_gcf", "das_jcf", "das_pcf", "das_scf", "das_snrd", "pdas", "pdas3", "dmas", "fdmas", "mv", "mv_iq", "mv_iq_ta", "eigmv", "slsc"};
+    return {"das", "das_cf", "das_gcf", "das_jcf", "das_pcf", "das_scf", "das_snrd", "pdas", "pdas3", "dmas", "fdmas", "mv", "mv_iq", "mv_iq_ta", "eigmv", "gsc", "slsc"};
 }
 
 } // namespace usbf
