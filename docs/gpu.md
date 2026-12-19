@@ -63,15 +63,38 @@ Tests (`tests/test_gpu.cpp`):
 * On a machine with a CUDA device: the device image matches the emulation below −80 dB in FP32 and
   FP16. The test skips without a device.
 
-## Speed
+## Speed (measured)
 
-There is no GPU in CI or in the cloud VM that measures the other tables. The GPU numbers in this
-table come from `usbf gpu` on a desktop and are added when they are measured.
+Desktop: RTX 4060 (sm_89, driver 610.88), CUDA 11.8, Intel i5-12400F (6 cores, 12 threads),
+MSVC 14.38 Release with AVX2 and OpenMP (LLVM runtime). `usbf gpu --reps 20`, kernel time is the
+median of 20 launches; the CPU column is the v3 DAS (AVX2 gather, all threads) in the same process.
+Data: [results/gpu_rtx4060_points.csv](results/gpu_rtx4060_points.csv),
+[results/gpu_rtx4060_cyst.csv](results/gpu_rtx4060_cyst.csv).
 
-| Device | RF storage | Kernel [ms] | CPU v3, same run [ms] | Speed-up |
-|---|---|---|---|---|
-| (pending: RTX 4060 desktop) | FP32 / FP16 | – | – | – |
+| Data (grid, 11 transmits, 128 elements) | RF storage | GPU kernel [ms] | Upload [ms] | CPU v3, same run [ms] | Speed-up (kernel) | Largest difference |
+|---|---|---|---|---|---|---|
+| Field II points (383 × 2223) | FP32 | 4.80 | 2.5 | 115.3 | 24.0× | −87.5 dB |
+| Field II points (383 × 2223) | FP16 | 4.90 | 3.7 | 115.3 | 23.5× | −86.0 dB |
+| Field II cyst (383 × 1806) | FP32 | 3.10 | 2.9 | 80.5 | 26.0× | −83.4 dB |
+| Field II cyst (383 × 1806) | FP16 | 3.41 | 3.5 | 80.5 | 23.6× | −82.3 dB |
+
+* **About 24–26× over a 6-core AVX2 CPU, for the kernel alone.** Uploading the RF takes about as
+  long as the kernel (2.5–3.7 ms over PCIe). If every frame's data has to be uploaded, the
+  end-to-end gain is about half the kernel speed-up, unless the upload of the next frame overlaps
+  the current kernel (CUDA streams, not implemented).
+* **FP16 storage does not make this kernel faster.** It halves the device memory (20 → 14 MB for
+  the points data), but the kernel time is the same within 0.1–0.3 ms. The RF (about 12 MB in FP32,
+  from the memory difference) fits in the RTX 4060's 24 MB L2 cache, so DRAM traffic is probably
+  not the limit here and the per-pixel delay arithmetic is (not yet profiled). FP16 is expected to matter for larger data or on a Jetson with less cache and
+  shared DRAM.
+* **The GPU image matches the CPU image to −82 dB or better**, as the host emulation predicted
+  (§ Accuracy).
+* **A fair CPU baseline matters.** The first desktop run was built before the MSVC fixes: the
+  AVX2 check tested only the GCC flag, so MSVC left out the v3 gather kernel, and the CPU took 228
+  and 151 ms instead of 115 and 81 ms. The speed-up then read 46–50×, twice the real one. The
+  build now uses `/arch:AVX2` and `-openmp:llvm` with MSVC. On the same MSVC build `usbf run`
+  gives the same DAS metrics as Linux (lateral FWHM 0.861 mm).
 
 Earlier measurement of the same kernel in a separate benchmark program: RTX 4060, 128 × 1024 pixels,
-11 transmits, 0.80 ms (FP32) and 0.72 ms (FP16). The grid and the program differ from this table's,
-so this is only an indication.
+11 transmits, 0.80 ms (FP32) and 0.72 ms (FP16). Scaled by the pixel count (6.5×), that is
+5.2 ms, consistent with the 4.8 ms above.

@@ -1,0 +1,3 @@
+device,storage,nx,nz,n_tx,n_elem,cpu_ms,upload_ms,kernel_ms_median,kernel_ms_min,device_mb,speedup,max_err_db
+"NVIDIA GeForce RTX 4060 (sm_89)",fp32,383,2223,11,128,115.295,2.52106,4.80461,4.78893,20,23.9967,-87.5333
+"NVIDIA GeForce RTX 4060 (sm_89)",fp16,383,2223,11,128,115.295,3.7225,4.90189,4.87424,14,23.5205,-85.9685

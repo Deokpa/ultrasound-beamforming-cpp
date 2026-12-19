@@ -155,7 +155,7 @@ Full numbers: [docs/benchmarks.md](docs/benchmarks.md).
 | v2 | Loop reordering over 64-depth tiles: each RF channel read as a forward stream | **5.7×** on 4 threads (65 ms), **5.1×** on 1 thread (277 ms); 1.9× over v1 |
 | v3 | AVX2 8-lane gather (chosen at run time), apodization lookup table, sqrt receive distance | **8.3×** on 4 threads (48 ms), **8.9×** on 1 thread (185 ms); 1.5× over v2 |
 | v4 | OpenMP scaling study (1–4 threads) and loop schedule, no kernel change ([details](docs/bench/scaling.md)) | 3.9–4.2× from 1 to 4 threads for DAS, MV and SLSC (≥ 98 % efficiency); static schedule 18–23 % slower than dynamic |
-| v5 | CUDA DAS, one thread per pixel, delays on the fly, FP32 or FP16 RF (optional `-DUSBF_WITH_CUDA=ON`, [details](docs/gpu.md)) | Matches the CPU DAS to −87.6 dB (FP32) / −86.0 dB (FP16); GPU timing pending a desktop run |
+| v5 | CUDA DAS, one thread per pixel, delays on the fly, FP32 or FP16 RF (optional `-DUSBF_WITH_CUDA=ON`, [details](docs/gpu.md)) | RTX 4060: 4.8 ms per frame (383 × 2223 px, 11 tx), 24× the 6-core AVX2 CPU DAS (115 ms) in the same run; matches the CPU image to −87.5 dB (FP32) / −86.0 dB (FP16) |
 
 ## Results (Field II, 128-element L7-4-like probe, 11 plane waves from −10° to 10°)
 
