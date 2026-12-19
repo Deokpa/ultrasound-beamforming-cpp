@@ -35,6 +35,7 @@ add_library(usbf
   src/doppler.cpp
   src/linalg.cpp
   src/fkmig.cpp
+  src/ubp.cpp
   src/gpu/gpu_host.cpp)
 # AVX2 inner loop: only this file is compiled for AVX2, the kernel is chosen at run time.
 include(CheckCXXCompilerFlag)
@@ -112,6 +113,7 @@ if(USBF_BUILD_TESTS)
     tests/test_doppler.cpp
     tests/test_linalg.cpp
     tests/test_fkmig.cpp
+    tests/test_ubp.cpp
     tests/test_gpu.cpp)
   target_link_libraries(usbf_tests PRIVATE usbf GTest::gtest_main)
   if(USBF_COMPILER_HAS_MAVX2 AND CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64|amd64")

@@ -366,6 +366,8 @@ Separation (mm) at which the dip reaches 19 %, PA sources at 27.5 mm, f# 1.5, no
 | MV (I/Q, TA) | 0.294 | 0.244 | 0.306 |
 | EIGMV | 0.333\* | 0.306\* | 0.335\* |
 | SLSC | > 1.2 | 1.183 | 0.752 |
+| UBP (all elements; [ubp.md](ubp.md)) | 0.385 | 0.359 | – |
+| DAS, all elements | 0.410 | 0.363 | – |
 
 \* Real-valued MV: the pair images break up into 3–8 maxima (`peaks` in the pairs CSV), as in
 the pulse-echo case. MV (I/Q) has 1–2 at every separation.
@@ -378,6 +380,10 @@ the pulse-echo case. MV (I/Q) has 1–2 at every separation.
   propagation halves the phase that the aperture sees, and there is no compounding. MV (I/Q) is
   almost unchanged (0.25 vs 0.24 mm), because its weights adapt to the data, not to a fixed window.
 * JCF reduces to CF with a single PA "transmit", so it is not listed.
+* Universal back-projection (UBP, the paper's PA reconstruction) is the best non-adaptive method
+  here, at 0.385 mm. It uses every element, and DAS with every element is close behind (0.410 mm),
+  so most of its gain over DAS at f# 1.5 is the aperture, not the t ∂p/∂t filter (8–12 %). An
+  independent NumPy UBP agrees with the C++ image to −65 dB or better ([ubp.md](ubp.md)).
 * **What this leaves for the Prakash disagreement.** Depth, channel noise, the relative phase of
   the targets and now the PA source model and one-way geometry all keep MV ahead of DAS.
   Prakash et al. rank DAS above MV for resolution. The differences that remain untested
@@ -461,7 +467,7 @@ arXiv:2012.00151, Table I (PICMUS simulation, 1 and 75 transmits; the table stat
 |---|---|---|
 | PICMUS benchmark data (in-silico resolution and contrast phantoms) with published DAS reference values | Done (§3.2): DAS lateral/axial FWHM 0.76/0.41 mm at 1 transmit and 0.56/0.42 mm at 75, against published 0.74–0.82/0.40 and 0.56/0.40; peaks within 0.04 mm laterally; method rankings as on the Field II data | PICMUS experimental and in vivo data (not tried yet) |
 | Two-point resolution at other depths, with noise, and with non-coherent targets | Done (§3.1): depth and noise do not change the ranking; relative target phase changes the amplitude methods' results 2.7–8×. MV's 0.034 mm at 90° was an artefact of real-valued MV (the image breaks up into 8 maxima, NumPy gives the same); MV on the analytic signal (`mv_iq`) gives 2 clean maxima and 0.135 mm | Done for PA point sources (k-Wave, next row): ranking unchanged |
-| Photoacoustic mode on Prakash's geometry (L7-4, 27.5 mm, k-Wave) | Done (§3.1, k-Wave PA): the ranking does not flip. MV (I/Q) separates two absorbers at 0.25 mm, DAS at 1.12 mm | Prakash's in-vitro data (extended tube sources) to test the remaining difference |
+| Photoacoustic mode on Prakash's geometry (L7-4, 27.5 mm, k-Wave) | Done (§3.1, k-Wave PA): the ranking does not flip. MV (I/Q) separates two absorbers at 0.25 mm, UBP at 0.39 mm, DAS at 1.12 mm. UBP checked against NumPy (−65 to −110 dB) | Prakash's in-vitro data (extended tube sources) to test the remaining difference |
 | Stolt f-k migration (Garcia 2013) vs DAS, independent NumPy implementation | Done, [fkmig.md](fkmig.md): NumPy vs C++ −40 dB, peaks within 18 µm of DAS. The CNR gap was mostly missing apodization: with the same Hann f# 1.5 window, CNR 2.93 vs 3.04 and gCNR 0.960 vs 0.962, comparable as in the paper; beyond f# ~1 the ERM approximation leaves f-k behind DAS | – |
 | JCF gCNR gain (Khetan & Mertz 2025) | Angles and a simulated aberrating layer tested, [jcf.md](jcf.md#aberration-near-field-phase-screen): with the paper's 75 angles over ±24°, JCF beats DAS in every realisation and the gain grows with aberration (+0.011 → +0.030 mean at 50 ns RMS, at most +0.063), while CF loses; the direction matches the paper, the size is smaller | Data with reverberation clutter (PICMUS in vivo or experimental) |
 | f-number and speed-of-sound ablation (Perrot 2021) | Done, [ablation.md](ablation.md): best c = simulated 1540 m/s for DAS, CF and MV; f-number optimum depends on the method | – |

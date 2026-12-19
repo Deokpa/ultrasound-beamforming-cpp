@@ -75,7 +75,8 @@ cmake -S . -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build --parallel
 | ✅ | SLSC (short-lag spatial coherence, axial kernel across depth tiles) | 11 |
 | 🔜 | GSC | 12 |
 | ✅ | Fourier-domain (Stolt f-k migration for steered plane waves, Garcia 2013) | 14 |
-| 🔜 | UBP and TR (photoacoustic mode, k-Wave) | 6, 13 |
+| ✅ | UBP (universal back-projection, photoacoustic mode; Xu & Wang 2005, [details](docs/ubp.md)) | 6 |
+| 🔜 | TR (time reversal, photoacoustic mode, needs k-Wave) | 13 |
 
 ## Fixed-point model (FPGA golden reference)
 
@@ -127,6 +128,12 @@ looks for the best settings.
   * Hann DAS reaches its best CNR at f# 0.7 (3.60, against 3.04 at the default 1.5).
   * DAS+CF prefers about f# 2.
   * MV prefers the full aperture.
+
+Universal back-projection (UBP, Xu & Wang 2005), the analytic photoacoustic reconstruction, has an
+independent NumPy implementation that agrees to −65 dB or better ([docs/ubp.md](docs/ubp.md)). On
+the k-Wave absorbers it separates two sources at 0.39 mm, against 1.12 mm for DAS at f# 1.5. Most
+of that gain comes from using every element: DAS with the full aperture reaches 0.41 mm. The
+t ∂p/∂t filter adds 8–12 %, and the background rises (SBR 41 vs 50).
 
 Stolt's f-k migration (Garcia 2013) is the Fourier-domain alternative to DAS, with an independent
 NumPy implementation ([docs/fkmig.md](docs/fkmig.md)).
@@ -296,13 +303,17 @@ Fourier-domain reconstruction (Stolt's f-k migration, Garcia 2013), compared wit
 data: `./build/usbf run --in data/fieldii_points.h5 --out results/fk --methods fkmig,das`
 ([docs/fkmig.md](docs/fkmig.md)).
 
+Photoacoustic universal back-projection: `./build/usbf simulate --phantom points --mode pa --out
+data/pa_points.h5`, then `./build/usbf run --in data/pa_points.h5 --out results/pa_points --methods
+das,ubp,bp` and `python3 scripts/validate/ubp_check.py` ([docs/ubp.md](docs/ubp.md)).
+
 Two-point resolution and parameter ablation: `./build/usbf sparrow --out sparrow.csv` (add
 `--mode pa` for one-way photoacoustic sources; k-Wave pairs: `./build/usbf pa-twopoint --dir
 data/kwave_pa --out pa.csv` after `matlab/kwave_pa_twopoint.m`) and
 `./build/usbf ablation --points data/fieldii_points.h5 --cyst data/fieldii_cyst.h5 --out ablation.csv`
 ([docs/validation.md](docs/validation.md), [docs/ablation.md](docs/ablation.md)).
 
-Options of `usbf run`: `--methods das,das_cf,...|all` (plus `fkmig`, `fkmig_apod`), `--apod hann|boxcar|tukey`, `--fnum 1.5`, `--c 1540` (beamforming
+Options of `usbf run`: `--methods das,das_cf,...|all` (plus `fkmig`, `fkmig_apod`, and for photoacoustic data `ubp`, `bp`), `--apod hann|boxcar|tukey`, `--fnum 1.5`, `--c 1540` (beamforming
 speed of sound), `--dx`, `--dz`, `--zmin`, `--zmax`, `--dr 60`.
 
 ## Layout
@@ -396,6 +407,9 @@ code (`src/combiners.cpp`) refer to Table 1 / Section 2.3 of [1].
 22. J.-F. Synnevåg, A. Austeng, S. Holm, "Benefits of minimum-variance beamforming in medical ultrasound
    imaging," *IEEE Trans. Ultrason. Ferroelectr. Freq. Control* 56(9), 1868–1879 (2009).
    [doi:10.1109/TUFFC.2009.1263](https://doi.org/10.1109/TUFFC.2009.1263) — temporal averaging of the MV covariance (`mv_iq_ta`).
+23. M. Xu, L. V. Wang, "Universal back-projection algorithm for photoacoustic computed tomography,"
+   *Phys. Rev. E* 71, 016706 (2005).
+   [doi:10.1103/PhysRevE.71.016706](https://doi.org/10.1103/PhysRevE.71.016706) — universal back-projection (`ubp`).
 
 The papers are cited, not redistributed: no PDF, figure or text from them is included in this
 repository. All figures here are produced by this code.
