@@ -110,9 +110,12 @@ MV was added on the analytic signal (`mv_iq`). Its image of the pair is clean (2
 separates the targets at 0.24 mm in phase and 0.14 mm at 90°, and its FWHM on the Field II wires is
 0.115 mm. MV stays the best method here (DAS 0.75 mm), while Prakash ranks DAS above MV. Depth
 (15–40 mm) and channel noise down to −30 dB do not change that ranking. The relative phase of the
-two targets changes every amplitude method's result 2.7–8×, so it is the most likely explanation
-for the different ranking, but it has not been tested on Prakash's photoacoustic sources. The
-disagreement stays open. Details: [docs/validation.md](docs/validation.md#31-two-point-resolution-sparrow-study).
+two targets changes every amplitude method's result 2.7–8×, so photoacoustic sources were tested
+next: k-Wave simulations of two disc absorbers (`matlab/kwave_pa_twopoint.m`, one-way propagation,
+evaluated with `usbf pa-twopoint`). The ranking does not flip there either: DAS separates them at
+1.12 mm, CF 0.95, F-DMAS 0.64, MV 0.32 and MV (I/Q) 0.25 mm. The remaining differences from Prakash
+are their in-vitro tube sources, their MV settings and how Sparrow is read off measured images, so
+the disagreement stays open. Details: [docs/validation.md](docs/validation.md#31-two-point-resolution-sparrow-study).
 
 Parameter ablation after Perrot 2021 ([docs/ablation.md](docs/ablation.md)) checks the delays and
 looks for the best settings.
@@ -293,7 +296,9 @@ Fourier-domain reconstruction (Stolt's f-k migration, Garcia 2013), compared wit
 data: `./build/usbf run --in data/fieldii_points.h5 --out results/fk --methods fkmig,das`
 ([docs/fkmig.md](docs/fkmig.md)).
 
-Two-point resolution and parameter ablation: `./build/usbf sparrow --out sparrow.csv` and
+Two-point resolution and parameter ablation: `./build/usbf sparrow --out sparrow.csv` (add
+`--mode pa` for one-way photoacoustic sources; k-Wave pairs: `./build/usbf pa-twopoint --dir
+data/kwave_pa --out pa.csv` after `matlab/kwave_pa_twopoint.m`) and
 `./build/usbf ablation --points data/fieldii_points.h5 --cyst data/fieldii_cyst.h5 --out ablation.csv`
 ([docs/validation.md](docs/validation.md), [docs/ablation.md](docs/ablation.md)).
 
@@ -305,8 +310,8 @@ speed of sound), `--dx`, `--dz`, `--zmin`, `--zmax`, `--dr 60`.
 ```
 include/usbf/   public headers (types, beamform, signal, metrics, simulate, io, bmode, doppler, fixed_point)
 src/            implementation; combiners.cpp holds every method; gpu/ the optional CUDA DAS
-apps/usbf.cpp   command-line tool (simulate, run, gpu, bmode, doppler, noise, sparrow, ablation, fixedpoint, export-vectors)
-matlab/         Field II (and later k-Wave) data generation
+apps/usbf.cpp   command-line tool (simulate, run, gpu, bmode, doppler, noise, sparrow, pa-twopoint, ablation, fixedpoint, export-vectors)
+matlab/         Field II and k-Wave data generation
 scripts/        pipeline and plotting
 tests/          GoogleTest unit and end-to-end tests
 docs/           design notes, data format, generated figures
