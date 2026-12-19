@@ -294,6 +294,50 @@ TEST(MinimumVarianceIq, MatchesAComplexSolverAndIgnoresACommonPhase) {
     }
 }
 
+TEST(MinimumVarianceIq, TemporalAveragingOfIdenticalRowsChangesNothing) {
+    // Every row of the tile carries the same channels: R averaged over rows equals R of one row.
+    std::mt19937 rng(3);
+    std::normal_distribution<double> g;
+    const std::size_t ne = 2 * 30, rows = 17;
+    std::vector<float> s(rows * ne), w(rows * ne, 1.0f);
+    std::vector<std::size_t> na(rows, ne);
+    for (std::size_t e = 0; e < ne; ++e) {
+        const auto v = static_cast<float>(g(rng));
+        for (std::size_t r = 0; r < rows; ++r) s[r * ne + e] = v;
+    }
+    const float one = make_combiner("mv_iq")->combine(PixelChannels{std::span<const float>(s.data(), ne), std::span<const float>(w.data(), ne), ne});
+    float avg = 0.0f;
+    make_combiner("mv_iq_ta")->combine_rows(ChannelTile{s.data(), w.data(), na.data(), ne, rows}, 8, 1, &avg);
+    EXPECT_NEAR(avg, one, 1e-5f * std::abs(one));
+}
+
+TEST(MinimumVarianceIq, RunningWindowMatchesARecomputedWindow) {
+    // Random tile whose aperture widens with depth (the channel set changes on some rows):
+    // the running sum over the axial window must give what a fresh sum per row gives.
+    std::mt19937 rng(11);
+    std::normal_distribution<double> g;
+    const std::size_t ne = 2 * 40, rows = 60;
+    std::vector<float> s(rows * ne), w(rows * ne, 0.0f);
+    std::vector<std::size_t> na(rows, 0);
+    for (std::size_t r = 0; r < rows; ++r) {
+        const std::size_t half = 10 + r / 6; // channels active around the centre, growing with depth
+        for (std::size_t c = 0; c < ne / 2; ++c) {
+            s[r * ne + 2 * c] = static_cast<float>(g(rng));
+            s[r * ne + 2 * c + 1] = static_cast<float>(g(rng));
+            if (c + half >= 20 && c < 20 + half) { w[r * ne + 2 * c] = w[r * ne + 2 * c + 1] = 1.0f; na[r] += 2; }
+        }
+    }
+    const auto mv = make_combiner("mv_iq_ta");
+    const ChannelTile t{s.data(), w.data(), na.data(), ne, rows};
+    std::vector<float> run(rows);
+    mv->combine_rows(t, 0, rows, run.data());
+    for (std::size_t r = 0; r < rows; ++r) {
+        float one = 0.0f;
+        mv->combine_rows(t, r, 1, &one);
+        EXPECT_NEAR(run[r], one, 1e-4f * std::max(1.0f, std::abs(one))) << r;
+    }
+}
+
 TEST(MinimumVarianceIq, TwoTargetsInQuadratureStayTwoTargets) {
     // Second target lambda/8 deeper (90 degrees two-way), 0.2 mm apart laterally. Real-valued MV
     // breaks this pair into several maxima, one of them between the targets; MV on the analytic

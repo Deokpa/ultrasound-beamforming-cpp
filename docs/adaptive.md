@@ -1,6 +1,6 @@
 # Adaptive beamformers: MV and EIGMV
 
-`src/combiners.cpp` (`mv`, `mv_iq`, `eigmv`), `src/linalg.cpp` (Cholesky, symmetric eigen-decomposition).
+`src/combiners.cpp` (`mv`, `mv_iq`, `mv_iq_ta`, `eigmv`), `src/linalg.cpp` (Cholesky, symmetric eigen-decomposition).
 
 ## Minimum variance (Capon), Prakash et al. eq. 9
 
@@ -55,8 +55,43 @@ give 8 maxima above −6 dB, the brightest one off both targets
 
 Results: lateral FWHM 0.115 mm on the Field II wires (MV 0.222), two-point separation 0.238 mm in
 phase (MV 0.327, DAS 0.748) and 0.135 mm at 90°. Speckle is as poor as with MV (gCNR 0.73),
-because there is still no temporal averaging, and it costs ~26× DAS (a 2L × 2L Cholesky per pixel
+because there is still no temporal averaging, and it costs ~30× DAS (a 2L × 2L Cholesky per pixel
 plus the Hilbert transform).
+
+## Temporal averaging (`mv_iq_ta`)
+
+Without averaging, MV estimates R from one depth sample per pixel. On speckle that estimate is
+noisy, the weights change from pixel to pixel, and the cyst background becomes grainy (gCNR 0.73
+for MV (I/Q)). Synnevåg et al. (2009) also average R over 2K+1 time samples around the pixel; the
+same estimate is written out as eq. 13 of Mozaffarzadeh et al. (arXiv:1709.07965):
+
+    R = 1 / ((2K+1)(M−L+1)) Σ_{n=−K..K} Σ_l x_l(k+n) x_l(k+n)ᴴ
+
+* K = 8 image rows, so 17 rows. On the README grid (λ/16 per row) that is about one wavelength, close
+  to the pulse length (axial FWHM 0.24 mm). The output still uses x̄ of the pixel's own row.
+* The channels are those active at the pixel's depth, read at every row of the window.
+* **Implementation.** The combiner declares an axial kernel (`axial_halfwidth() = 8`), like SLSC, so
+  the tiled engine hands it the halo rows. Along a column, R is a running sum: the row that enters
+  the window is added and the row that leaves is subtracted. A fresh sum is taken only when the
+  aperture changes. This took the Field II point frame from 44 s to 12 s with the same image
+  (unit test `RunningWindowMatchesARecomputedWindow`).
+* **NumPy** (`methods_check.py`, `mv_iq_ta`): FWHM 0.143 vs 0.143 mm, largest difference −30 dB.
+
+| Field II | Lateral FWHM | Axial FWHM | CNR | gCNR |
+|---|---|---|---|---|
+| DAS | 0.861 | 0.236 | 3.04 | 0.96 |
+| MV (I/Q) | 0.115 | 0.252 | 1.50 | 0.73 |
+| MV (I/Q, TA) | 0.143 | 0.240 | 2.74 | **0.94** |
+| EIGMV | 0.223 | 0.141 | 2.85 | 0.94 |
+
+* Temporal averaging restores the speckle almost to DAS (gCNR 0.94 vs 0.96) while the main lobe
+  stays 6× narrower than DAS. This is the trade-off the papers describe.
+* It reaches EIGMV's gCNR with a 1.6× narrower main lobe, and needs no eigen-decomposition.
+* Cost: two-point separation gets worse (0.306 mm in phase against 0.238 mm without averaging) and
+  so does robustness to noise (0.48 mm at −30 dB channel SNR).
+  A likely reason, not tested separately: over a 17-row window the echoes of two close targets
+  overlap more in the covariance than at a single depth
+  ([validation.md §3.1](validation.md#31-two-point-resolution-sparrow-study)).
 
 ## Results (Field II, same data as the README table)
 
@@ -86,6 +121,13 @@ with EIGMV.
 - I. K. Holfort, F. Gran, J. A. Jensen, "Broadband minimum variance beamforming for ultrasound
   imaging," *IEEE Trans. Ultrason. Ferroelectr. Freq. Control* 56(2), 314–325 (2009),
   doi:10.1109/TUFFC.2009.1040.
+- J.-F. Synnevåg, A. Austeng, S. Holm, "Benefits of minimum-variance beamforming in medical ultrasound
+  imaging," *IEEE Trans. Ultrason. Ferroelectr. Freq. Control* 56(9), 1868–1879 (2009),
+  doi:10.1109/TUFFC.2009.1263.
+- M. Mozaffarzadeh, A. Mahloojifar, M. Orooji, K. Kratkiewicz, S. Adabi, M. Nasiriavanaki,
+  "Linear-array photoacoustic imaging using minimum variance-based delay multiply and sum adaptive
+  beamforming algorithm," *J. Biomed. Opt.* 23(2), 026002 (2018), doi:10.1117/1.JBO.23.2.026002
+  (arXiv:1709.07965), eq. 13 (temporal and spatial averaging written out).
 - B. M. Asl, A. Mahloojifar, "Eigenspace-based minimum variance beamforming applied to medical
   ultrasound imaging," *IEEE Trans. Ultrason. Ferroelectr. Freq. Control* 57(11), 2381–2390 (2010),
   doi:10.1109/TUFFC.2010.1706.

@@ -10,8 +10,8 @@ follows Perrot et al., *"So you think you can DAS?"* (Ultrasonics 2021).
 
 ## At a glance
 
-* **16 reconstruction methods, one delay engine.** DAS, six coherence factors (CF, GCF, PCF, SCF,
-  SNRD, JCF), pDAS, DMAS/F-DMAS, MV (on RF and on the analytic signal)/EIGMV, SLSC and Stolt f-k migration. Every method sees the same
+* **17 reconstruction methods, one delay engine.** DAS, six coherence factors (CF, GCF, PCF, SCF,
+  SNRD, JCF), pDAS, DMAS/F-DMAS, MV (on RF, on the analytic signal, and with temporal averaging)/EIGMV, SLSC and Stolt f-k migration. Every method sees the same
   delayed data, so the comparison isolates the combining step.
 * **Checked, not just implemented.**
   * Every combiner is re-implemented independently in NumPy from its paper. Lateral FWHM agrees
@@ -71,7 +71,7 @@ cmake -S . -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build --parallel
 | ✅ | Bit-accurate fixed-point DAS (FPGA golden model, test-vector export) | 5 |
 | ✅ | B-mode chain: TGC, envelope, log compression, gray mapping, scan conversion | – |
 | ✅ | Colour/power Doppler: regression clutter filter, Kasai and Loupas 2-D autocorrelation | – |
-| ✅ | MV and EIGMV (subarray averaging, diagonal loading, signal-subspace projection); MV on the analytic signal (`mv_iq`) | 9, 10, 21 |
+| ✅ | MV and EIGMV (subarray averaging, diagonal loading, signal-subspace projection); MV on the analytic signal (`mv_iq`) and with temporal averaging (`mv_iq_ta`) | 9, 10, 21, 22 |
 | ✅ | SLSC (short-lag spatial coherence, axial kernel across depth tiles) | 11 |
 | 🔜 | GSC | 12 |
 | ✅ | Fourier-domain (Stolt f-k migration for steered plane waves, Garcia 2013) | 14 |
@@ -88,7 +88,7 @@ apodization → 57.5 dB SQNR. Details: [docs/fixed_point.md](docs/fixed_point.md
 ## Validation
 
 Every combiner was re-implemented independently in NumPy from its paper's equations: lateral
-FWHM agrees with the C++ images to within 0.003 mm for all 15 combiners. DAS matches first-principles
+FWHM agrees with the C++ images to within 0.003 mm for all 16 combiners. DAS matches first-principles
 predictions: axial FWHM 0.223 mm vs a raw pulse width of 0.226 mm, and lateral 0.86 mm vs
 0.93 mm from the effective aperture. The relative effects agree with Matrone 2015 (F-DMAS),
 Lediju 2011 (SLSC) and the SBR and noise rankings of Prakash 2024.
@@ -159,21 +159,22 @@ Full numbers: [docs/benchmarks.md](docs/benchmarks.md).
 <!-- results-table:begin -->
 | Method | Lateral FWHM [mm] | Axial FWHM [mm] | SBR | CNR | gCNR | Time [s] |
 |---|---|---|---|---|---|---|
-| DAS | 0.861 | 0.236 | 105.6 | 3.04 | 0.96 | 0.26 |
-| DAS+CF | 0.693 | 0.236 | 857.5 | 3.05 | 0.96 | 0.28 |
-| DAS+GCF | 0.840 | 0.235 | 640.2 | 3.59 | 0.98 | 0.37 |
-| DAS+JCF | 0.493 | 0.194 | 20984.3 | 1.09 | 0.96 | 1.16 |
-| DAS+PCF | 0.479 | 0.231 | 652.5 | 2.98 | 0.96 | 0.85 |
-| DAS+SCF | 0.501 | 0.213 | 400.1 | 1.97 | 0.89 | 0.26 |
-| DAS+SNRD | 0.713 | 0.237 | 768.5 | 2.62 | 0.95 | 0.24 |
-| pDAS (p=2) | 0.652 | 0.238 | 501.0 | 3.21 | 0.97 | 0.38 |
-| pDAS (p=3) | 0.591 | 0.237 | 646.7 | 1.86 | 0.91 | 0.39 |
+| DAS | 0.861 | 0.236 | 105.6 | 3.04 | 0.96 | 0.24 |
+| DAS+CF | 0.693 | 0.236 | 857.5 | 3.05 | 0.96 | 0.25 |
+| DAS+GCF | 0.840 | 0.235 | 640.2 | 3.59 | 0.98 | 0.41 |
+| DAS+JCF | 0.493 | 0.194 | 20984.3 | 1.09 | 0.96 | 1.35 |
+| DAS+PCF | 0.479 | 0.231 | 652.5 | 2.98 | 0.96 | 1.01 |
+| DAS+SCF | 0.501 | 0.213 | 400.1 | 1.97 | 0.89 | 0.30 |
+| DAS+SNRD | 0.713 | 0.237 | 768.5 | 2.62 | 0.95 | 0.27 |
+| pDAS (p=2) | 0.652 | 0.238 | 501.0 | 3.21 | 0.97 | 0.46 |
+| pDAS (p=3) | 0.591 | 0.237 | 646.7 | 1.86 | 0.91 | 0.42 |
 | DMAS | 0.735 | 0.084 | 35.0 | 1.16 | 0.63 | 0.27 |
-| F-DMAS | 0.664 | 0.227 | 358.7 | 2.88 | 0.96 | 0.35 |
-| MV | 0.222 | 0.135 | 40.0 | 1.61 | 0.76 | 1.49 |
-| MV (I/Q) | 0.115 | 0.252 | 56.9 | 1.50 | 0.73 | 6.77 |
-| EIGMV | 0.223 | 0.141 | 126.2 | 2.85 | 0.94 | 33.66 |
-| SLSC | 1.950 | 1.786 | 72.3 | 10.11 | 1.00 | 0.79 |
+| F-DMAS | 0.664 | 0.227 | 358.7 | 2.88 | 0.96 | 0.30 |
+| MV | 0.222 | 0.135 | 40.0 | 1.61 | 0.76 | 2.28 |
+| MV (I/Q) | 0.115 | 0.252 | 56.9 | 1.50 | 0.73 | 7.73 |
+| MV (I/Q, TA) | 0.143 | 0.240 | 72.9 | 2.74 | 0.94 | 11.68 |
+| EIGMV | 0.223 | 0.141 | 126.2 | 2.85 | 0.94 | 38.94 |
+| SLSC | 1.950 | 1.786 | 72.3 | 10.11 | 1.00 | 0.82 |
 <!-- results-table:end -->
 
 ![Point targets](docs/results/fieldii_points.png)
@@ -187,8 +188,10 @@ Observations so far:
 * The adaptive MV beamformer narrows the main lobe 3.9× (0.86 → 0.22 mm) but, without temporal
   averaging, raises the background and loses cyst contrast (gCNR 0.76). Projecting its weights on
   the signal subspace (EIGMV) keeps the resolution and restores gCNR to 0.94, at roughly 130–190× the cost of
-  DAS with the v3 kernel (33.7 s vs 0.26 s in the run behind the table; 35–43 s across recent
-  runs on this noisy VM). Details: [docs/adaptive.md](docs/adaptive.md).
+  DAS with the v3 kernel (38.9 s vs 0.24 s in the run behind the table; 34–43 s across recent
+  runs on this noisy VM). MV on the analytic signal with temporal averaging (R averaged over 17
+  depth rows, Synnevåg et al. 2009) gets the same gCNR (0.94, CNR 2.74) with a lateral FWHM of
+  0.14 mm, at ~50× DAS, because it needs no eigen-decomposition. Details: [docs/adaptive.md](docs/adaptive.md#temporal-averaging-mv_iq_ta).
 * SLSC images coherence instead of amplitude: cysts become black (CNR 10.1 vs 3.0 for DAS,
   gCNR 1.00) and channel noise is suppressed (synthetic cyst at 0 dB channel SNR: gCNR 0.75 vs
   0.50), but a point target is 2.3× wider because every echo of a single scatterer is coherent.
@@ -385,6 +388,9 @@ code (`src/combiners.cpp`) refer to Table 1 / Section 2.3 of [1].
 21. I. K. Holfort, F. Gran, J. A. Jensen, "Broadband minimum variance beamforming for ultrasound
    imaging," *IEEE Trans. Ultrason. Ferroelectr. Freq. Control* 56(2), 314–325 (2009).
    [doi:10.1109/TUFFC.2009.1040](https://doi.org/10.1109/TUFFC.2009.1040) — MV as a narrowband method with complex weights (`mv_iq`).
+22. J.-F. Synnevåg, A. Austeng, S. Holm, "Benefits of minimum-variance beamforming in medical ultrasound
+   imaging," *IEEE Trans. Ultrason. Ferroelectr. Freq. Control* 56(9), 1868–1879 (2009).
+   [doi:10.1109/TUFFC.2009.1263](https://doi.org/10.1109/TUFFC.2009.1263) — temporal averaging of the MV covariance (`mv_iq_ta`).
 
 The papers are cited, not redistributed: no PDF, figure or text from them is included in this
 repository. All figures here are produced by this code.

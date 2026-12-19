@@ -76,6 +76,7 @@ each combiner as written in its paper, and runs on the C++ image grid around eve
 | F-DMAS | 0.664 | 0.664 | −84 dB |
 | MV | 0.222 | 0.225 | −20 dB (isolated pixels; median −86 dB, 99th percentile −39 dB) |
 | MV (I/Q) | 0.115 | 0.116 | −25 dB (isolated pixels, as for MV) |
+| MV (I/Q, TA) | 0.143 | 0.143 | −30 dB |
 | EIGMV | 0.223 | 0.226 | −20 dB (isolated pixels; median −90 dB, 99th percentile −41 dB) |
 | SLSC | 1.956 | 1.956 | −132 dB |
 
@@ -122,6 +123,7 @@ README are not artefacts of the C++ implementation.
 | DMAS / F-DMAS | Σ_{i<j} sign(v_i v_j)√\|v_i v_j\|; F-DMAS adds a band-pass at 2 f0 | Matrone et al. 2015; Prakash eq. 8 |
 | MV / EIGMV | Subarray L = M/2, loading 0.01·tr(R)/L, a = 1; EIGMV keeps λ ≥ 0.5 λmax | Synnevåg et al. 2007; Asl & Mahloojifar 2010 |
 | MV (I/Q) | Same on the delayed analytic signal: Hermitian R, output \|wᴴx̄\| | Holfort et al. 2009 (MV as narrowband, complex weights) |
+| MV (I/Q, TA) | MV (I/Q) with R also averaged over 2K+1 = 17 depth rows (about one wavelength) | Synnevåg et al. 2009 (temporal averaging) |
 | SLSC | Σ_{m=1..M} mean normalised correlation at lag m, M = 0.2 N, kernel ≈ 1 λ | Lediju et al. 2011; Prakash eq. 11 |
 
 Deliberate deviations from the papers:
@@ -148,7 +150,7 @@ Deliberate deviations from the papers:
 | JCF gCNR | Khetan & Mertz 2025: gCNR rises clearly with α, other coherence weights do not raise it (phantom and in vivo, 45–75 angles over ±10–24°; values only in their figures) | Field II 11 angles: 0.962 → 0.965. Built-in simulator, 75 angles over ±24°: DAS 0.907, CF 0.879, JCF 0.920 (clean); 0.682 / 0.726 / 0.717 at 0 dB | Partly: over wide spans JCF is the only coherence weight that does not lose gCNR; the clear gain over DAS is not reproduced (open) |
 | JCF resolution | Khetan & Mertz 2025: peak widths similar to DAS | Lateral FWHM 0.86 → 0.49 mm, axial 0.24 → 0.19 mm, SBR 106 → 21 000 | Different: narrower here |
 | PCF side lobes and beam width | Camacho 2009: grating and side lobes suppressed, narrower beam | FWHM 0.86 → 0.48 mm, SBR 106 → 653, CNR kept (3.04 → 2.98) | Same direction (their numbers not re-checked) |
-| MV main lobe | Synnevåg 2007: much narrower than DAS; speckle needs temporal averaging | 0.86 → 0.22 mm; gCNR 0.76 without averaging | Yes (qualitative; their numbers not re-checked here) |
+| MV main lobe | Synnevåg 2007: much narrower than DAS; speckle needs temporal averaging | 0.86 → 0.22 mm; gCNR 0.76 without averaging. With temporal averaging over 17 rows (MV on the analytic signal, `mv_iq_ta`): gCNR 0.94 and CNR 2.74 (DAS 0.96, 3.04) at lateral FWHM 0.14 mm | Yes (qualitative; their numbers not re-checked here) |
 
 ### Prakash et al. 2024 (photoacoustic, in-vitro tubes, Table 2 star ratings)
 
@@ -203,6 +205,7 @@ Two levels are reported:
 | F-DMAS | 0.588 | – | 0.555 | 0.94 | 5.2 % |
 | MV | 0.148 | – | 0.327 | **2.20** | 1.8 % |
 | MV (I/Q) | 0.047 | 0.208 | 0.238 | **5.09** | 0 |
+| MV (I/Q, TA) | 0.050 | 0.216 | 0.306 | **6.19** | 0 |
 | EIGMV | 0.149 | – | 0.335 | **2.25** | 1.9 % |
 | SLSC | 1.614 | – | 0.752 | **0.47** | 4.6 % |
 
@@ -253,6 +256,7 @@ Separation (mm) at which the dip reaches 19 %:
 | F-DMAS | 0.555 | 0.552 | 0.556 | 0.344 | 0.209 | 0.555 | 0.555 | 0.536 |
 | MV | 0.327 | 0.346 | 0.313 | 0.034\* | 0.041\* | 0.333 | 0.391 | 0.303 |
 | MV (I/Q) | 0.238 | 0.272 | 0.221 | 0.135 | 0.015 | 0.251 | 0.281 | 0.366 |
+| MV (I/Q, TA) | 0.306 | 0.303 | 0.315 | 0.179 | 0.029 | 0.302 | 0.348 | 0.480 |
 | EIGMV | 0.335 | 0.354 | 0.323 | 0.034\* | 0.041\* | 0.341 | 0.407 | 0.318 |
 | SLSC | 0.752 | 0.686 | 0.745 | 0.863 | 0.947 | 0.677 | 0.600 | 0.582 |
 
@@ -302,7 +306,9 @@ Separation (mm) at which the dip reaches 19 %:
   single-point FWHM (0.047 mm noise-free) is 5× smaller than that, so FWHM overstates its
   resolution even more than for real-valued MV. Under noise it degrades faster than real-valued
   MV: 0.366 mm at −30 dB, and the image has 20 maxima there. On the Field II wires its FWHM is
-  0.115 mm (MV 0.222), but its speckle is as poor as MV's (gCNR 0.73) and it costs ~26× DAS.
+  0.115 mm (MV 0.222), but its speckle is as poor as MV's (gCNR 0.73) and it costs ~30× DAS. Averaging its covariance
+  over 17 depth rows (`mv_iq_ta`) restores gCNR to 0.94 at FWHM 0.143 mm, but the two-point
+  distance grows to 0.306 mm (table above).
 * **SLSC is the reverse.** SLSC images coherence, not amplitude, so the antiphase null between the
   targets does not show up and separation gets worse (0.75 → 0.95 mm). Noise lowers the coherence
   between the targets more than on them, so SLSC separates them earlier as noise grows

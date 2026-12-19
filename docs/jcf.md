@@ -59,8 +59,8 @@ B    = (1/MN) Σ_mn w_mn s_mn,        pixel value |B|
     their CF-weighted values) and needs no scratch buffer.
 * Same run, Field II cyst, 4 threads, identical checksum: v0 7.13 s, v1 1.62 s, v2 1.50 s,
   v3 1.08 s (v3 is 1.5× v1 and 6.6× v0).
-* In the run behind the README table, JCF took 1.16 s against 0.26 s for DAS (~4.5×; 1.46 s vs
-  0.23 s, ~6×, in the run before, which shows the VM's noise). It was 2.03 s, ~7×, with the table
+* Against DAS, JCF costs 4–6× across recent runs on this noisy VM (1.35 s vs 0.24 s in the run
+  behind the README table). It was 2.03 s, ~7×, with the table
   loop, and 8.1 s, ~26×, at first. This includes the Hilbert transform
   (about 0.2 s), which DAS does not need. The paper reports 3–4× DAS on its system. What remains
   is the work itself: 11 transmits × I/Q, instead of one sum per element.
