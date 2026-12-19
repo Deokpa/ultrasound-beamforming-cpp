@@ -9,6 +9,9 @@
 #include <cmath>
 #include <numbers>
 #include <stdexcept>
+#if defined(_MSC_VER)
+#include <intrin.h>  // __cpuid, _xgetbv for the run-time AVX2 check
+#endif
 
 #ifdef USBF_HAS_OPENMP
 #include <omp.h>
@@ -419,6 +422,19 @@ void accumulate_scalar(const float* ch, const double* ti, const double* rx, std:
 bool avx2_available() {
 #if defined(USBF_HAS_AVX2) && (defined(__GNUC__) || defined(__clang__))
     static const bool ok = __builtin_cpu_supports("avx2");
+    return ok;
+#elif defined(USBF_HAS_AVX2) && defined(_MSC_VER)
+    // CPUID leaf 7 EBX bit 5 (AVX2), and the OS must save the YMM state (OSXSAVE, XCR0 bits 1-2).
+    static const bool ok = [] {
+        int r[4];
+        __cpuid(r, 0);
+        if (r[0] < 7) return false;
+        __cpuid(r, 1);
+        if ((r[2] & (1 << 27)) == 0) return false;
+        if ((_xgetbv(0) & 0x6) != 0x6) return false;
+        __cpuidex(r, 7, 0);
+        return (r[1] & (1 << 5)) != 0;
+    }();
     return ok;
 #else
     return false;

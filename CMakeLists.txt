@@ -14,6 +14,11 @@ option(USBF_SANITIZE "Build with address/undefined sanitizers" OFF)
 option(USBF_WITH_CUDA "Build the CUDA DAS (needs nvcc)" OFF)
 
 find_package(HDF5 REQUIRED COMPONENTS C)
+# MSVC's default OpenMP is version 2.0 (signed loop indices only, no omp_get_schedule).
+# CMake 3.30+ selects the LLVM runtime (-openmp:llvm) with this variable.
+if(MSVC)
+  set(OpenMP_RUNTIME_MSVC llvm)
+endif()
 find_package(OpenMP)
 
 add_library(usbf
@@ -33,10 +38,17 @@ add_library(usbf
   src/gpu/gpu_host.cpp)
 # AVX2 inner loop: only this file is compiled for AVX2, the kernel is chosen at run time.
 include(CheckCXXCompilerFlag)
-check_cxx_compiler_flag(-mavx2 USBF_COMPILER_HAS_MAVX2)
+if(MSVC)
+  # MSVC: /arch:AVX2 enables the intrinsics; /fp:precise (the default) does not contract a*b+c.
+  check_cxx_compiler_flag(/arch:AVX2 USBF_COMPILER_HAS_MAVX2)
+  set(USBF_AVX2_OPTIONS "/arch:AVX2")
+else()
+  check_cxx_compiler_flag(-mavx2 USBF_COMPILER_HAS_MAVX2)
+  set(USBF_AVX2_OPTIONS "-mavx2;-ffp-contract=off")
+endif()
 if(USBF_COMPILER_HAS_MAVX2 AND CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64|amd64")
   target_sources(usbf PRIVATE src/gather_avx2.cpp)
-  set_source_files_properties(src/gather_avx2.cpp PROPERTIES COMPILE_OPTIONS "-mavx2;-ffp-contract=off")
+  set_source_files_properties(src/gather_avx2.cpp PROPERTIES COMPILE_OPTIONS "${USBF_AVX2_OPTIONS}")
   target_compile_definitions(usbf PRIVATE USBF_HAS_AVX2)
 endif()
 target_include_directories(usbf PUBLIC include)
