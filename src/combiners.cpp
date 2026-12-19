@@ -386,64 +386,125 @@ private:
 // + eps I, w = R^-1 a / (a^H R^-1 a) with a = 1, and the output is |w^H mean_l(x_l)|, an envelope.
 // The Hermitian system (A + iB)(u + iv) = a is solved as the real symmetric positive definite
 // system [A -B; B A][u; v] = [a; 0] with the existing Cholesky solver.
+//
+// "mv_iq_ta" adds temporal averaging: R is also averaged over 2K+1 depth samples around the pixel
+// (K = 8 rows, about one wavelength in total on the README grid), as in J.-F. Synnevag, A. Austeng,
+// S. Holm, "Benefits of minimum-variance beamforming in medical ultrasound imaging", IEEE TUFFC
+// 56(9) 1868-1879, 2009, doi:10.1109/TUFFC.2009.1263 (written out as eq. 13 of M. Mozaffarzadeh
+// et al., J. Biomed. Opt. 23(2) 026002, 2018, doi:10.1117/1.JBO.23.2.026002). With one sample per pixel the covariance of speckle is too noisy and
+// the weights change from pixel to pixel; averaging over about a pulse length steadies them.
+// The output still uses x̄ of the pixel's own depth only.
 class MinimumVarianceIq final : public Combiner {
 public:
-    MinimumVarianceIq(double subarray_fraction, double loading) : frac_(subarray_fraction), delta_(loading) {}
-    std::string name() const override { return "mv_iq"; }
+    // halfwidth > 0: temporal (axial) averaging of R over 2*halfwidth + 1 depth rows ("mv_iq_ta").
+    MinimumVarianceIq(double subarray_fraction, double loading, std::size_t halfwidth = 0)
+        : frac_(subarray_fraction), delta_(loading), h_(halfwidth) {}
+    std::string name() const override { return h_ ? "mv_iq_ta" : "mv_iq"; }
     bool needs_quadrature() const override { return true; }
     bool output_is_amplitude() const override { return true; }
+    std::size_t axial_halfwidth() const override { return h_; }
     float combine(const PixelChannels& px) const override {
-        thread_local std::vector<double> xr, xi, a, b, br, bi, sys, y;
-        xr.clear();
-        xi.clear();
-        for (std::size_t e = 0; e + 1 < px.s.size(); e += 2)
-            if (px.w[e] > 0.0f) { xr.push_back(px.s[e]); xi.push_back(px.s[e + 1]); }
-        const std::size_t m = xr.size();
-        if (m < 4) {
-            double sr = 0.0, si = 0.0;
-            for (std::size_t i = 0; i < m; ++i) { sr += xr[i]; si += xi[i]; }
-            return static_cast<float>(std::hypot(sr, si) / static_cast<double>(std::max<std::size_t>(m, 1)));
+        const std::size_t na = px.n_active;
+        const ChannelTile t{px.s.data(), px.w.data(), &na, px.s.size(), 1};
+        Window win;
+        return pixel(t, 0, 0, 1, win);
+    }
+    void combine_rows(const ChannelTile& t, std::size_t first, std::size_t count, float* out) const override {
+        Window win; // running sum of R over the axial window, carried from one row to the next
+        for (std::size_t k = 0; k < count; ++k) {
+            const std::size_t row = first + k;
+            const std::size_t r0 = row >= h_ ? row - h_ : 0, r1 = std::min(t.rows, row + h_ + 1);
+            out[k] = t.n_active[row] ? pixel(t, row, r0, r1, win) : 0.0f;
         }
-        const std::size_t l = std::clamp<std::size_t>(static_cast<std::size_t>(std::lround(frac_ * m)), 2, m);
-        const std::size_t k = m - l + 1;
-        // R_ij = (1/K) sum_l x_i conj(x_j) = A_ij + i B_ij (A symmetric, B antisymmetric).
-        a.assign(l * l, 0.0);
-        b.assign(l * l, 0.0);
-        br.assign(l, 0.0);
-        bi.assign(l, 0.0);
+    }
+private:
+    // Sum over rows [r0, r1) and subarrays of x_i conj(x_j) = A + iB (lower triangles), for the
+    // channel set idx. Consecutive rows with the same channel set update it by adding the row
+    // entering the window and subtracting the one leaving it, so the cost per pixel does not grow
+    // with the window length.
+    struct Window {
+        std::vector<std::size_t> idx;
+        std::size_t r0 = 0, r1 = 0, l = 0;
+        std::vector<double> a, b;
+    };
+    void add_row(const ChannelTile& t, std::size_t r, Window& win, double sign) const {
+        thread_local std::vector<double> xr, xi;
+        const std::size_t m = win.idx.size(), l = win.l, k = m - l + 1;
+        const float* sr = t.s + r * t.n_elem;
+        xr.resize(m);
+        xi.resize(m);
+        for (std::size_t i = 0; i < m; ++i) { xr[i] = sr[win.idx[i]]; xi[i] = sr[win.idx[i] + 1]; }
         for (std::size_t s0 = 0; s0 < k; ++s0) {
             const double* pr = xr.data() + s0;
             const double* pi = xi.data() + s0;
             for (std::size_t i = 0; i < l; ++i) {
-                br[i] += pr[i];
-                bi[i] += pi[i];
                 for (std::size_t j = 0; j < i; ++j) {
-                    a[i * l + j] += pr[i] * pr[j] + pi[i] * pi[j];
-                    b[i * l + j] += pi[i] * pr[j] - pr[i] * pi[j];
+                    win.a[i * l + j] += sign * (pr[i] * pr[j] + pi[i] * pi[j]);
+                    win.b[i * l + j] += sign * (pi[i] * pr[j] - pr[i] * pi[j]);
                 }
-                a[i * l + i] += pr[i] * pr[i] + pi[i] * pi[i];
+                win.a[i * l + i] += sign * (pr[i] * pr[i] + pi[i] * pi[i]);
             }
         }
-        const double kk = static_cast<double>(k);
+    }
+    // Output of row `row`, with R averaged over rows [r0, r1) and over the subarrays. The channels
+    // are the ones active at `row` (its f-number aperture); x̄ is taken from `row` only.
+    float pixel(const ChannelTile& t, std::size_t row, std::size_t r0, std::size_t r1, Window& win) const {
+        thread_local std::vector<std::size_t> idx;
+        thread_local std::vector<double> br, bi, sys, y;
+        const std::size_t ne = t.n_elem;
+        idx.clear();
+        for (std::size_t e = 0; e + 1 < ne; e += 2)
+            if (t.w[row * ne + e] > 0.0f) idx.push_back(e);
+        const std::size_t m = idx.size();
+        const float* srow = t.s + row * ne;
+        if (m < 4) {
+            win.idx.clear();
+            double sr = 0.0, si = 0.0;
+            for (auto e : idx) { sr += srow[e]; si += srow[e + 1]; }
+            return static_cast<float>(std::hypot(sr, si) / static_cast<double>(std::max<std::size_t>(m, 1)));
+        }
+        const std::size_t l = std::clamp<std::size_t>(static_cast<std::size_t>(std::lround(frac_ * m)), 2, m);
+        const std::size_t k = m - l + 1;
+        // Update the running sum only when that touches fewer rows than a fresh sum (always for
+        // a window of one row, i.e. mv_iq without temporal averaging).
+        const bool slide = win.idx == idx && win.r0 <= r0 && win.r1 <= r1 && r0 <= win.r1 &&
+                           (r0 - win.r0) + (r1 - win.r1) < r1 - r0;
+        if (slide) {
+            for (std::size_t r = win.r0; r < r0; ++r) add_row(t, r, win, -1.0);
+            for (std::size_t r = win.r1; r < r1; ++r) add_row(t, r, win, +1.0);
+        } else {
+            win.idx = idx;
+            win.l = l;
+            win.a.assign(l * l, 0.0);
+            win.b.assign(l * l, 0.0);
+            for (std::size_t r = r0; r < r1; ++r) add_row(t, r, win, +1.0);
+        }
+        win.r0 = r0;
+        win.r1 = r1;
+        br.assign(l, 0.0);
+        bi.assign(l, 0.0);
+        for (std::size_t s0 = 0; s0 < k; ++s0)
+            for (std::size_t i = 0; i < l; ++i) { br[i] += srow[idx[s0 + i]]; bi[i] += srow[idx[s0 + i] + 1]; }
+        const double kk = static_cast<double>(k), nn = kk * static_cast<double>(r1 - r0);
         double tr = 0.0;
         for (std::size_t i = 0; i < l; ++i) {
             br[i] /= kk;
             bi[i] /= kk;
-            tr += a[i * l + i] / kk;
+            tr += win.a[i * l + i] / nn;
         }
         if (!(tr > 0.0)) return 0.0f;
         const double eps = delta_ * tr / static_cast<double>(l);
+        // The Hermitian system (A + iB)(u + iv) = a as the real SPD system [A -B; B A][u; v] = [a; 0].
         const std::size_t n2 = 2 * l;
         sys.assign(n2 * n2, 0.0);
         for (std::size_t i = 0; i < l; ++i)
             for (std::size_t j = 0; j <= i; ++j) {
-                const double av = a[i * l + j] / kk + (i == j ? eps : 0.0);
-                const double bv = b[i * l + j] / kk; // B_ij, B_ji = -B_ij, B_ii = 0
-                // M = [A -B; B A], symmetric: fill both triangles.
+                const double av = win.a[i * l + j] / nn + (i == j ? eps : 0.0);
+                const double bv = win.b[i * l + j] / nn; // B_ij; B_ji = -B_ij, B_ii = 0
                 sys[i * n2 + j] = sys[j * n2 + i] = av;
                 sys[(l + i) * n2 + (l + j)] = sys[(l + j) * n2 + (l + i)] = av;
-                sys[(l + i) * n2 + j] = sys[j * n2 + (l + i)] = bv;       // M[l+i][j] = B_ij
-                sys[(l + j) * n2 + i] = sys[i * n2 + (l + j)] = -bv;      // M[l+j][i] = B_ji
+                sys[(l + i) * n2 + j] = sys[j * n2 + (l + i)] = bv;  // M[l+i][j] = B_ij
+                sys[(l + j) * n2 + i] = sys[i * n2 + (l + j)] = -bv; // M[l+j][i] = B_ji
             }
         y.assign(n2, 0.0);
         std::fill(y.begin(), y.begin() + static_cast<std::ptrdiff_t>(l), 1.0);
@@ -452,7 +513,7 @@ public:
             for (std::size_t i = 0; i < l; ++i) { sr += br[i]; si += bi[i]; }
             return static_cast<float>(std::hypot(sr, si) / static_cast<double>(l));
         }
-        // a^H R^-1 a = sum u (real); y = w^H xbar = sum (u - iv)(xr + i xi) / den.
+        // a^H R^-1 a = sum u (real); w^H x̄ = sum (u - iv)(x̄r + i x̄i) / den.
         double den = 0.0, outr = 0.0, outi = 0.0;
         for (std::size_t i = 0; i < l; ++i) {
             const double u = y[i], v = y[l + i];
@@ -463,8 +524,8 @@ public:
         if (!(den > 0.0)) return 0.0f;
         return static_cast<float>(std::hypot(outr, outi) / den);
     }
-private:
     double frac_, delta_;
+    std::size_t h_;
 };
 
 // Short-lag spatial coherence (Prakash et al. eq. 11; M. A. Lediju, G. E. Trahey, B. C. Byram,
@@ -580,11 +641,12 @@ std::unique_ptr<Combiner> make_combiner(const std::string& name) {
     if (name == "mv") return std::make_unique<MinimumVariance>(false, 0.5, 0.01, 0.0);
     if (name == "eigmv") return std::make_unique<MinimumVariance>(true, 0.5, 0.01, 0.5);
     if (name == "mv_iq") return std::make_unique<MinimumVarianceIq>(0.5, 0.01);
+    if (name == "mv_iq_ta") return std::make_unique<MinimumVarianceIq>(0.5, 0.01, 8);
     throw std::invalid_argument("unknown beamforming method: " + name);
 }
 
 std::vector<std::string> available_methods() {
-    return {"das", "das_cf", "das_gcf", "das_jcf", "das_pcf", "das_scf", "das_snrd", "pdas", "pdas3", "dmas", "fdmas", "mv", "mv_iq", "eigmv", "slsc"};
+    return {"das", "das_cf", "das_gcf", "das_jcf", "das_pcf", "das_scf", "das_snrd", "pdas", "pdas3", "dmas", "fdmas", "mv", "mv_iq", "mv_iq_ta", "eigmv", "slsc"};
 }
 
 } // namespace usbf

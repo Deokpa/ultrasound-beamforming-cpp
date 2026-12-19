@@ -59,13 +59,13 @@ commercial and FPGA beamformers use them.
 
 | Method | Weight | What "agree" means | Lateral FWHM | CNR | gCNR | Time |
 |---|---|---|---|---|---|---|
-| DAS | 1 | – | 0.861 | 3.04 | 0.96 | 0.26 s |
-| CF | \|Σ v\|² / (N Σ v²) | coherent vs total energy | 0.693 | 3.05 | 0.96 | 0.28 s |
-| GCF (M0 = 1) | energy at \|k\| ≤ M0 of the aperture spectrum / total | low spatial frequencies count as coherent | 0.840 | **3.59** | **0.98** | 0.37 s |
-| SNRD | CF / (CF + η(1 − CF)) | CF softened where the SNR is high | 0.713 | 2.62 | 0.95 | 0.24 s |
-| SCF | \|1 − sqrt(1 − mean(sign s)²)\| | signs agree (1-bit) | 0.501 | 1.97 | 0.89 | 0.26 s |
-| PCF | 1 − std(phase) / (π/√3) | phases agree | **0.479** | 2.98 | 0.96 | 0.85 s |
-| JCF (α = 2) | CF across transmits × CF across elements, per sample | both transmit and receive agree | 0.493 | 1.09 | 0.96 | 1.16 s |
+| DAS | 1 | – | 0.861 | 3.04 | 0.96 | 0.24 s |
+| CF | \|Σ v\|² / (N Σ v²) | coherent vs total energy | 0.693 | 3.05 | 0.96 | 0.25 s |
+| GCF (M0 = 1) | energy at \|k\| ≤ M0 of the aperture spectrum / total | low spatial frequencies count as coherent | 0.840 | **3.59** | **0.98** | 0.41 s |
+| SNRD | CF / (CF + η(1 − CF)) | CF softened where the SNR is high | 0.713 | 2.62 | 0.95 | 0.27 s |
+| SCF | \|1 − sqrt(1 − mean(sign s)²)\| | signs agree (1-bit) | 0.501 | 1.97 | 0.89 | 0.30 s |
+| PCF | 1 − std(phase) / (π/√3) | phases agree | **0.479** | 2.98 | 0.96 | 1.01 s |
+| JCF (α = 2) | CF across transmits × CF across elements, per sample | both transmit and receive agree | 0.493 | 1.09 | 0.96 | 1.35 s |
 
 v_n = w_n s_n. CNR is on the 60 dB image, gCNR on the envelope. Times are from the run behind the
 README table (4-core VM, ±10 % between runs).
@@ -140,8 +140,12 @@ Results here:
   with complex weights) uses the Hilbert-transformed channels and a Hermitian covariance.
   Real-valued MV breaks the image of two targets that are not in phase into several maxima;
   `mv_iq` keeps two. It separates two in-phase targets at 0.24 mm (MV 0.33, DAS 0.75) and has
-  FWHM 0.115 mm on the wires, at ~26× the cost of DAS.
+  FWHM 0.115 mm on the wires, at ~30× the cost of DAS.
   [adaptive.md](adaptive.md#mv-on-the-analytic-signal-mv_iq)
+* **Temporal averaging** (`mv_iq_ta`; Synnevåg et al. 2009) also averages R over 17 depth rows
+  (about one pulse length). This fixes the speckle (gCNR 0.73 → 0.94, CNR 1.50 → 2.74) and keeps
+  a 6× narrower main lobe than DAS (0.143 mm). It is EIGMV's speckle quality without the
+  eigen-decomposition (~50× DAS against ~160×). [adaptive.md](adaptive.md#temporal-averaging-mv_iq_ta)
 * MV is the least noise-robust method: its gCNR falls below 0.5 already at −0.3 dB channel SNR,
   because the covariance of one pixel is mostly noise. [adaptive.md](adaptive.md)
 
