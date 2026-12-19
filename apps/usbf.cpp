@@ -2,7 +2,7 @@
 //
 //   usbf simulate --phantom points|cyst|point --out data.h5 [--x 0 --z 27.5e-3] [--mode pw|pa] [--angles -10:2:10] [--snr 20]
 //                 [--aberration 25e-9] [--aberr-corr 3e-3] [--aberr-seed 1]   near-field delay screen
-//   usbf run --in data.h5 --out results/<name> [--methods das,das_cf,...,fkmig,fkmig_apod] [--fnum 1.5] [--apod hann] [--dr 60]
+//   usbf run --in data.h5 --out results/<name> [--methods das,das_cf,...,fkmig,fkmig_apod,ubp,bp] [--fnum 1.5] [--apod hann] [--dr 60]
 //   usbf noise --in data.h5 --out noise.csv [--snr inf,30,20,10,0,-10] [--seeds 3] [--methods ...]
 //                                                      AWGN robustness sweep, one CSV row per run
 //   usbf sparrow --out sparrow.csv [--z 27.5e-3] [--methods all] [--tol 1e-6] [--dphase 0] [--snr inf] [--seed 1] [--mode pw|pa]
@@ -32,6 +32,7 @@
 #include "usbf/metrics.hpp"
 #include "usbf/signal.hpp"
 #include "usbf/simulate.hpp"
+#include "usbf/ubp.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -155,6 +156,36 @@ Grid run_grid(const Acquisition& acq, const Args& a) {
                          std::stod(get(a, "dz", std::to_string(lambda / 16))));
 }
 
+// Methods that replace the delay engine instead of combining its channels:
+//   fkmig, fkmig_apod  Stolt's f-k migration (plane waves), without / with the Hann receive-angle window
+//   ubp                universal back-projection (Xu & Wang 2005; photoacoustic), every element
+//   bp                 the same back-projection without the t dp/dt filter (solid-angle weighted DAS)
+bool replaces_delay_engine(const std::string& m) { return m == "fkmig" || m == "fkmig_apod" || m == "ubp" || m == "bp"; }
+
+// Beamformed RF of one method: a channel combiner through the delay engine, or one of the above.
+Image method_rf(const std::string& m, const Acquisition& acq, const Grid& g, const BeamformParams& bp) {
+    if (m == "fkmig" || m == "fkmig_apod") {
+        FkParams fp;
+        fp.c = bp.c;
+        if (m == "fkmig_apod") fp.f_number = bp.f_number;
+        return fk_migrate(acq, g, fp);
+    }
+    if (m == "ubp" || m == "bp") {
+        UbpParams up;
+        up.c = bp.c;
+        up.derivative = m == "ubp";
+        return ubp_reconstruct(acq, g, up);
+    }
+    return beamform(acq, g, *make_combiner(m), bp);
+}
+
+// Envelope image of one method (Hilbert envelope, or the combiner's own detection).
+Image method_envelope(const std::string& m, const Acquisition& acq, const Grid& g, const BeamformParams& bp) {
+    if (replaces_delay_engine(m)) return envelope(method_rf(m, acq, g, bp));
+    const auto comb = make_combiner(m);
+    return detect(beamform(acq, g, *comb, bp), *comb);
+}
+
 int cmd_run(const Args& a) {
     const Acquisition acq = io::read_acquisition(get(a, "in", "data.h5"));
     const std::filesystem::path out = get(a, "out", "results/run");
@@ -177,17 +208,14 @@ int cmd_run(const Args& a) {
     std::cout << "grid " << grid.nx() << " x " << grid.nz() << ", " << acq.n_tx << " tx, " << acq.n_elem
               << " elements\n";
     for (std::size_t m = 0; m < methods.size(); ++m) {
-        // "fkmig" is not a channel combiner: Stolt's f-k migration replaces the delay engine.
-        // "fkmig_apod" adds the Hann receive-angle window of the same f-number as DAS (--fnum).
-        const bool fk = methods[m] == "fkmig" || methods[m] == "fkmig_apod";
-        const auto comb = make_combiner(fk ? "das" : methods[m]);
+        // f-k migration and UBP replace the delay engine (method_rf); their envelope is the
+        // Hilbert envelope of the RF.
+        const bool own = replaces_delay_engine(methods[m]);
+        const auto comb = make_combiner(own ? "das" : methods[m]);
         const auto t0 = std::chrono::steady_clock::now();
-        FkParams fp;
-        fp.c = bp.c;
-        if (methods[m] == "fkmig_apod") fp.f_number = bp.f_number;
-        const Image rf = fk ? fk_migrate(acq, grid, fp) : beamform(acq, grid, *comb, bp);
+        const Image rf = method_rf(methods[m], acq, grid, bp);
         const double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
-        Image env = fk ? envelope(rf) : detect(rf, *comb);
+        Image env = own ? envelope(rf) : detect(rf, *comb);
         const float mx = *std::max_element(env.data.begin(), env.data.end());
         for (auto& v : env.data) v /= (mx > 0 ? mx : 1.0f);
         writer.add(methods[m], env, secs);
@@ -447,7 +475,7 @@ int cmd_sparrow(const Args& a) {
     // full context.
     // `peaks` (optional) receives the number of local maxima above -6 dB within lambda/2 of the pair
     // laterally and +-lambda in depth (count_peaks): 2 for a clean pair, more for a broken-up image.
-    auto profile = [&](const std::vector<double>& xs, const Combiner& comb, std::vector<double>& xg,
+    auto profile = [&](const std::vector<double>& xs, const std::string& comb, std::vector<double>& xg,
                        std::size_t* peaks = nullptr) {
         const double half = 0.5 * (xs.size() > 1 ? xs[1] - xs[0] : 0.0) + 1.5e-3;
         const Grid g = Grid::uniform(-half, half, lambda / 40, z0 - 2e-3, z0 + 2e-3, lambda / 16);
@@ -456,7 +484,7 @@ int cmd_sparrow(const Args& a) {
         if (zs.size() > 1) zs[1] += dphase / 360.0 * lambda / (sp.mode == Mode::Photoacoustic ? 1.0 : 2.0);
         Acquisition acq = simulate(point_phantom(xs, zs), sp);
         if (std::isfinite(snr)) add_awgn(acq, snr, seed);
-        const Image env = detect(beamform(acq, g, comb, bp), comb);
+        const Image env = method_envelope(comb, acq, g, bp);
         if (peaks) {
             const double xr = xs.back() + lambda / 2, zc = 0.5 * (zs.front() + zs.back());
             *peaks = count_peaks(env, g, -xr, xr, zc - lambda, zc + lambda, 0.5);
@@ -468,13 +496,13 @@ int cmd_sparrow(const Args& a) {
         xg = g.x;
         return p;
     };
-    auto dip = [&](double s, const Combiner& comb) {
+    auto dip = [&](double s, const std::string& comb) {
         std::vector<double> xg;
         const auto p = profile({-s / 2, s / 2}, comb, xg);
         return pair_dip(p, xg, s);
     };
     // Smallest separation with dip > level: scan up, then bisect.
-    auto threshold = [&](const Combiner& comb, double level) -> double {
+    auto threshold = [&](const std::string& comb, double level) -> double {
         double lo = 0.0, hi = NAN;
         for (double s = coarse; s <= s_max + 1e-12; s += coarse) {
             if (dip(s, comb) > level) { hi = s; break; }
@@ -493,9 +521,8 @@ int cmd_sparrow(const Args& a) {
     std::cout << "depth " << z0 * 1e3 << " mm, " << sp.angles_deg.size() << " plane waves, f-number " << bp.f_number
               << ", phase " << dphase << " deg, SNR " << snr << " dB, bisection to " << tol * 1e6 << " um\n";
     for (const auto& m : methods) {
-        const auto comb = make_combiner(m);
         std::vector<double> xg;
-        const auto p1 = profile({0.0}, *comb, xg);
+        const auto p1 = profile({0.0}, m, xg);
         const auto pk = static_cast<std::size_t>(std::max_element(p1.begin(), p1.end()) - p1.begin());
         const double fw = profile_width(p1, pk, xg[1] - xg[0], 0.5);
         // Sparrow's criterion (dip -> 0) assumes a single-peaked main lobe. Measure the deepest
@@ -503,10 +530,10 @@ int cmd_sparrow(const Args& a) {
         // cannot tell two targets from the method's own ripple and only the 19 % criterion is kept.
         const double self_dip = lobe_dip(p1, pk);
         const double nan = std::numeric_limits<double>::quiet_NaN();
-        const double sparrow = self_dip < 1e-3 ? threshold(*comb, 1e-3) : nan;
-        const double rayleigh = threshold(*comb, ray);
+        const double sparrow = self_dip < 1e-3 ? threshold(m, 1e-3) : nan;
+        const double rayleigh = threshold(m, ray);
         std::size_t peaks = 0;
-        if (std::isfinite(rayleigh)) profile({-rayleigh / 2, rayleigh / 2}, *comb, xg, &peaks);
+        if (std::isfinite(rayleigh)) profile({-rayleigh / 2, rayleigh / 2}, m, xg, &peaks);
         csv << m << ',' << json_num(z0 * 1e3) << ',' << json_num(dphase) << ',' << (std::isfinite(snr) ? json_num(snr) : "inf")
             << ',' << json_num(fw * 1e3) << ',' << json_num(sparrow * 1e3) << ',' << json_num(rayleigh * 1e3)
             << ',' << json_num(sparrow / fw) << ',' << json_num(self_dip) << ',' << peaks << '\n';
@@ -559,10 +586,10 @@ int cmd_pa_twopoint(const Args& a) {
         return p;
     };
     // Lateral profile through z0 (envelope maximum over +-lambda in depth per column).
-    auto profile = [&](const Acquisition& acq, const Combiner& comb, double half, std::vector<double>& xg,
+    auto profile = [&](const Acquisition& acq, const std::string& comb, double half, std::vector<double>& xg,
                        std::size_t* peaks) {
         const Grid g = Grid::uniform(-half, half, lambda / 40, z0 - 2e-3, z0 + 2e-3, lambda / 16);
-        const Image env = detect(beamform(acq, g, comb, bp), comb);
+        const Image env = method_envelope(comb, acq, g, bp);
         if (peaks) *peaks = count_peaks(env, g, -(half - 1.5e-3) - lambda / 2, half - 1.5e-3 + lambda / 2, z0 - lambda, z0 + lambda, 0.5);
         std::vector<double> p(g.nx(), 0.0);
         for (std::size_t ix = 0; ix < g.nx(); ++ix)
@@ -587,9 +614,8 @@ int cmd_pa_twopoint(const Args& a) {
     out << "method,z_mm,fwhm_lat_mm,sparrow_mm,dip19_mm,dip19_over_fwhm,single_target_lobe_dip\n";
     std::cout << files.size() << " absorber positions, depth " << z0 * 1e3 << " mm, f-number " << bp.f_number << "\n";
     for (const auto& m : methods) {
-        const auto comb = make_combiner(m);
         std::vector<double> xg;
-        const auto p1 = profile(files.front().second, *comb, 1.5e-3, xg, nullptr);
+        const auto p1 = profile(files.front().second, m, 1.5e-3, xg, nullptr);
         const auto pk = static_cast<std::size_t>(std::max_element(p1.begin(), p1.end()) - p1.begin());
         const double fw = profile_width(p1, pk, xg[1] - xg[0], 0.5);
         const double self_dip = lobe_dip(p1, pk);
@@ -597,7 +623,7 @@ int cmd_pa_twopoint(const Args& a) {
         for (std::size_t i = 1; i < files.size(); ++i) {
             const double s = 2.0 * files[i].first;
             std::size_t peaks = 0;
-            const auto p = profile(mirrored_pair(files[i].second), *comb, 1.5e-3 + s / 2, xg, &peaks);
+            const auto p = profile(mirrored_pair(files[i].second), m, 1.5e-3 + s / 2, xg, &peaks);
             const double d = pair_dip(p, xg, s);
             sep.push_back(s);
             dips.push_back(d);

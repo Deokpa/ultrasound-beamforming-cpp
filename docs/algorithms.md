@@ -19,7 +19,7 @@ All numbers below come from the README table (Field II, 128-element probe, 11 pl
 
 ## 1. The shared pipeline
 
-Every method except f-k migration uses the same five steps, so the comparison only differs in
+Every method except f-k migration and UBP uses the same five steps, so the comparison only differs in
 step 3 ([DESIGN.md](DESIGN.md)).
 
 1. **Time of flight.** For a plane wave steered by θ and a pixel (x, z):
@@ -183,6 +183,19 @@ delays:
   angle in the f-k spectrum, matched to the DAS f-number, it is comparable to DAS (CNR 2.93 vs 3.04
   at f# 1.5). [fkmig.md](fkmig.md)
 
+### Photoacoustic: universal back-projection (UBP)
+
+UBP (Xu & Wang 2005) is the analytic reconstruction for photoacoustic data: one-way, no transmit.
+Two changes from DAS:
+
+* It back-projects b = p − t ∂p/∂t: a time-weighted derivative, i.e. a ramp filter.
+* It weights each element by the solid angle it subtends at the pixel (z/R³ for a linear array)
+  instead of an apodization window, normally over the full aperture.
+
+* **Results here:** k-Wave absorbers at 27.5 mm separate at 0.39 mm, against 1.12 mm for DAS at
+  f# 1.5 and 0.41 mm for DAS with every element. Most of the gain is the aperture; the filter
+  adds 8–12 %. The background is higher (SBR 41 vs 50). [ubp.md](ubp.md)
+
 ## 8. Which one to use
 
 | Goal | Method | Why |
@@ -193,6 +206,7 @@ delays:
 | Lesion detection in speckle, low SNR | SLSC | Highest CNR and noise tolerance; poor point resolution |
 | Smooth speckle with some resolution gain | pDAS (p = 2), F-DMAS | CNR at or above DAS, main lobe 20–25 % narrower |
 | Large data, frequency-domain processing | f-k migration | No per-pixel delays; check the aperture limit |
+| Photoacoustic data, analytic reference | UBP | Paper-standard PA reconstruction; full aperture and ramp filter, higher background |
 
 ## 9. The metrics
 
