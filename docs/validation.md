@@ -322,8 +322,68 @@ Separation (mm) at which the dip reaches 19 %:
   remains about 2× better than DAS in two-point separation, and MV on the analytic signal about
   3× (0.238 vs 0.748 mm). The relative phase of the targets
   changes the amplitude methods' results 2.7–8× between in phase and antiphase, so it is the most likely of the tested conditions to
-  explain a different ranking. Testing that would need Prakash's photoacoustic source model (open
-  item).
+  explain a different ranking. The photoacoustic source model is tested next.
+
+#### Photoacoustic sources (k-Wave)
+
+The one condition of Prakash et al. not tested above was the source. A photoacoustic (PA) absorber
+emits once, the wave travels one way, there is no plane-wave compounding, and the pulse is the
+absorber's own broadband N-shaped wave rather than a transmitted pulse.
+
+* **Simulation.** `matlab/kwave_pa_twopoint.m` uses k-Wave 1.4 in 2-D, a homogeneous medium at
+  1540 m/s and a 50 µm grid (15 MHz maximum). Each absorber is a disc 0.1 mm across at 27.5 mm depth.
+  * The probe is L7-4-like: 128 line elements 0.25 mm wide at 0.298 mm pitch, placed off-grid with
+    `kWaveArray`.
+  * The receive response is the same two-cycle Hann-weighted impulse at 5.2 MHz as the Field II
+    script.
+  * One absorber is simulated per run, at x = 0, 50, …, 600 µm. 13 runs took 55 s on the desktop
+    GPU (RTX 4060).
+* **Forming pairs.** Propagation is linear and the array is symmetric about x = 0, so
+  `usbf pa-twopoint` builds the pair (−d, +d) as the file for +d plus the same file with its
+  elements reversed. This gives separations of 0.1 to 1.2 mm in 0.1 mm steps. The 19 % crossing is
+  interpolated linearly between steps.
+  * Check on the built-in simulator: this procedure gives DAS 1.022 mm, and `usbf sparrow --mode pa`
+    (bisection to 1 µm) gives 1.023 mm.
+  * Sparrow (0.1 %) is poorly resolved by 0.1 mm steps, so only the 19 % dip is compared.
+* **Data.** [results/kwave_pa_twopoint.csv](results/kwave_pa_twopoint.csv) and
+  [results/kwave_pa_pairs.csv](results/kwave_pa_pairs.csv). For the built-in PA simulator (Gaussian
+  pulse, point receivers): [results/sparrow_pa_builtin.csv](results/sparrow_pa_builtin.csv). The
+  k-Wave files themselves are not committed.
+
+Separation (mm) at which the dip reaches 19 %, PA sources at 27.5 mm, f# 1.5, noise-free:
+
+| Method | k-Wave PA | Built-in PA | Plane-wave US (11 angles) |
+|---|---|---|---|
+| DAS | 1.121 | 1.023 | 0.748 |
+| DAS+CF | 0.952 | 0.885 | 0.622 |
+| DAS+PCF | 0.619 | 0.510 | 0.505 |
+| DAS+SCF | 0.528 | 0.477 | 0.491 |
+| pDAS (p=2) | 0.761 | 0.712 | 0.606 |
+| DMAS | 0.771 | 0.676 | 0.598 |
+| F-DMAS | 0.638 | 0.617 | 0.555 |
+| MV | 0.318\* | 0.285\* | 0.327\* |
+| MV (I/Q) | **0.248** | **0.241** | **0.238** |
+| MV (I/Q, TA) | 0.294 | 0.244 | 0.306 |
+| EIGMV | 0.333\* | 0.306\* | 0.335\* |
+| SLSC | > 1.2 | 1.183 | 0.752 |
+
+\* Real-valued MV: the pair images break up into 3–8 maxima (`peaks` in the pairs CSV), as in
+the pulse-echo case. MV (I/Q) has 1–2 at every separation.
+
+* **The ranking does not flip with PA sources.** MV (I/Q) still separates two absorbers about
+  4.5× closer than DAS (0.25 vs 1.12 mm). Every adaptive and coherence method stays ahead of DAS.
+  With k-Wave's realistic source, element width and bandwidth, every method is 5–20 % wider than
+  with the built-in simulator. The order is the same.
+* PA is harder than plane-wave pulse-echo for the linear methods (DAS 1.12 vs 0.75 mm): one-way
+  propagation halves the phase that the aperture sees, and there is no compounding. MV (I/Q) is
+  almost unchanged (0.25 vs 0.24 mm), because its weights adapt to the data, not to a fixed window.
+* JCF reduces to CF with a single PA "transmit", so it is not listed.
+* **What this leaves for the Prakash disagreement.** Depth, channel noise, the relative phase of
+  the targets and now the PA source model and one-way geometry all keep MV ahead of DAS.
+  Prakash et al. rank DAS above MV for resolution. The differences that remain untested
+  here are their in-vitro data (tubes, i.e. extended sources, not points), their MV settings,
+  which are not fully specified, and how they read the Sparrow limit off measured images. These
+  cannot be reproduced without their data, so the disagreement is documented, not resolved.
 
 ### 3.2 PICMUS simulation benchmark
 
@@ -400,8 +460,8 @@ arXiv:2012.00151, Table I (PICMUS simulation, 1 and 75 transmits; the table stat
 | Check | Status | What it needs |
 |---|---|---|
 | PICMUS benchmark data (in-silico resolution and contrast phantoms) with published DAS reference values | Done (§3.2): DAS lateral/axial FWHM 0.76/0.41 mm at 1 transmit and 0.56/0.42 mm at 75, against published 0.74–0.82/0.40 and 0.56/0.40; peaks within 0.04 mm laterally; method rankings as on the Field II data | PICMUS experimental and in vivo data (not tried yet) |
-| Two-point resolution at other depths, with noise, and with non-coherent targets | Done (§3.1): depth and noise do not change the ranking; relative target phase changes the amplitude methods' results 2.7–8×. MV's 0.034 mm at 90° was an artefact of real-valued MV (the image breaks up into 8 maxima, NumPy gives the same); MV on the analytic signal (`mv_iq`) gives 2 clean maxima and 0.135 mm | Photoacoustic source model of Prakash et al. (PA mode, k-Wave) to test the phase explanation |
-| Photoacoustic mode on Prakash's geometry (L7-4, 27.5 mm, k-Wave) | Planned | k-Wave run on a PC with MATLAB |
+| Two-point resolution at other depths, with noise, and with non-coherent targets | Done (§3.1): depth and noise do not change the ranking; relative target phase changes the amplitude methods' results 2.7–8×. MV's 0.034 mm at 90° was an artefact of real-valued MV (the image breaks up into 8 maxima, NumPy gives the same); MV on the analytic signal (`mv_iq`) gives 2 clean maxima and 0.135 mm | Done for PA point sources (k-Wave, next row): ranking unchanged |
+| Photoacoustic mode on Prakash's geometry (L7-4, 27.5 mm, k-Wave) | Done (§3.1, k-Wave PA): the ranking does not flip. MV (I/Q) separates two absorbers at 0.25 mm, DAS at 1.12 mm | Prakash's in-vitro data (extended tube sources) to test the remaining difference |
 | Stolt f-k migration (Garcia 2013) vs DAS, independent NumPy implementation | Done, [fkmig.md](fkmig.md): NumPy vs C++ −40 dB, peaks within 18 µm of DAS. The CNR gap was mostly missing apodization: with the same Hann f# 1.5 window, CNR 2.93 vs 3.04 and gCNR 0.960 vs 0.962, comparable as in the paper; beyond f# ~1 the ERM approximation leaves f-k behind DAS | – |
 | JCF gCNR gain (Khetan & Mertz 2025) | Angles and a simulated aberrating layer tested, [jcf.md](jcf.md#aberration-near-field-phase-screen): with the paper's 75 angles over ±24°, JCF beats DAS in every realisation and the gain grows with aberration (+0.011 → +0.030 mean at 50 ns RMS, at most +0.063), while CF loses; the direction matches the paper, the size is smaller | Data with reverberation clutter (PICMUS in vivo or experimental) |
 | f-number and speed-of-sound ablation (Perrot 2021) | Done, [ablation.md](ablation.md): best c = simulated 1540 m/s for DAS, CF and MV; f-number optimum depends on the method | – |

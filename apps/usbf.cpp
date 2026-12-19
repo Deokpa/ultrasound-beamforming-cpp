@@ -1,12 +1,14 @@
 // usbf: command-line front end.
 //
-//   usbf simulate --phantom points|cyst --out data.h5 [--mode pw|pa] [--angles -10:2:10] [--snr 20]
+//   usbf simulate --phantom points|cyst|point --out data.h5 [--x 0 --z 27.5e-3] [--mode pw|pa] [--angles -10:2:10] [--snr 20]
 //                 [--aberration 25e-9] [--aberr-corr 3e-3] [--aberr-seed 1]   near-field delay screen
 //   usbf run --in data.h5 --out results/<name> [--methods das,das_cf,...,fkmig,fkmig_apod] [--fnum 1.5] [--apod hann] [--dr 60]
 //   usbf noise --in data.h5 --out noise.csv [--snr inf,30,20,10,0,-10] [--seeds 3] [--methods ...]
 //                                                      AWGN robustness sweep, one CSV row per run
-//   usbf sparrow --out sparrow.csv [--z 27.5e-3] [--methods all] [--tol 1e-6] [--dphase 0] [--snr inf] [--seed 1]
+//   usbf sparrow --out sparrow.csv [--z 27.5e-3] [--methods all] [--tol 1e-6] [--dphase 0] [--snr inf] [--seed 1] [--mode pw|pa]
 //                                                      two-point (Sparrow) resolution of every method
+//   usbf pa-twopoint --dir data/kwave_pa [--out pa_twopoint.csv] [--pairs pa_pairs.csv] [--methods all]
+//                                                      two-point test on k-Wave photoacoustic absorbers
 //   usbf ablation --points p.h5 --cyst c.h5 --out ablation.csv [--methods das] [--apods hann,boxcar]
 //                 [--fnums 0.5:0.1:3.0] [--cs 1460:10:1620] [--width 0.25e-3]
 //                                                      f-number / speed-of-sound sweep (Perrot 2021)
@@ -108,6 +110,11 @@ int cmd_simulate(const Args& a) {
         for (double x : {-10e-3, -5e-3, 5e-3, 10e-3}) { px.push_back(x); pz.push_back(25e-3); }
         sc = point_phantom(px, pz);
         p.max_depth = 45e-3;
+    } else if (phantom == "point") { // one target at (--x, --z), e.g. to test pa-twopoint
+        px = {std::stod(get(a, "x", "0"))};
+        pz = {std::stod(get(a, "z", "27.5e-3"))};
+        sc = point_phantom(px, pz);
+        p.max_depth = pz[0] + 5e-3;
     } else if (phantom == "cyst") {
         cx = {0.0, 0.0};
         cz = {15e-3, 30e-3};
@@ -416,8 +423,9 @@ int cmd_sparrow(const Args& a) {
     const double s_max = std::stod(get(a, "smax", "3e-3"));
     const double coarse = std::stod(get(a, "step", "50e-6"));
     const double ray = std::stod(get(a, "rayleigh", "0.19"));
-    // Relative two-way phase of the second target, set by an axial offset of dphase/360 * lambda/2
-    // (0 = in phase, the hardest case; 180 = antiphase, a null between them), and channel noise at
+    // Relative phase of the second target, set by an axial offset of dphase/360 * lambda/2 (lambda
+    // in PA mode, one-way): 0 = in phase, the hardest case; 180 = antiphase, a null between them.
+    // Channel noise at
     // a fixed seed so that every separation sees the same noise realisation.
     const double dphase = std::stod(get(a, "dphase", "0"));
     const double snr = std::stod(get(a, "snr", "inf"));
@@ -426,6 +434,8 @@ int cmd_sparrow(const Args& a) {
     if (methods.size() == 1 && methods[0] == "all") methods = available_methods();
 
     SimParams sp;
+    // --mode pa: photoacoustic sources (one-way, receive only) instead of plane-wave pulse-echo.
+    sp.mode = get(a, "mode", "pw") == "pa" ? Mode::Photoacoustic : Mode::PlaneWave;
     sp.angles_deg = parse_range(get(a, "angles", "-10:2:10"));
     sp.max_depth = z0 + 5e-3;
     const double lambda = sp.c / sp.f0;
@@ -442,7 +452,8 @@ int cmd_sparrow(const Args& a) {
         const double half = 0.5 * (xs.size() > 1 ? xs[1] - xs[0] : 0.0) + 1.5e-3;
         const Grid g = Grid::uniform(-half, half, lambda / 40, z0 - 2e-3, z0 + 2e-3, lambda / 16);
         std::vector<double> zs(xs.size(), z0);
-        if (zs.size() > 1) zs[1] += dphase / 360.0 * lambda / 2.0;
+        // Axial offset for the requested phase: lambda/2 per 360 degrees two-way, lambda one-way (PA).
+        if (zs.size() > 1) zs[1] += dphase / 360.0 * lambda / (sp.mode == Mode::Photoacoustic ? 1.0 : 2.0);
         Acquisition acq = simulate(point_phantom(xs, zs), sp);
         if (std::isfinite(snr)) add_awgn(acq, snr, seed);
         const Image env = detect(beamform(acq, g, comb, bp), comb);
@@ -501,6 +512,104 @@ int cmd_sparrow(const Args& a) {
             << ',' << json_num(sparrow / fw) << ',' << json_num(self_dip) << ',' << peaks << '\n';
         std::cout << "  " << m << ": FWHM " << fw * 1e3 << " mm, Sparrow " << sparrow * 1e3 << " mm, "
                   << ray * 100 << " % dip " << rayleigh * 1e3 << " mm (" << peaks << " maxima)\n" << std::flush;
+    }
+    return 0;
+}
+
+// Two-point test on external photoacoustic data (matlab/kwave_pa_twopoint.m): one HDF5 file per
+// single absorber at x = +d (d >= 0) and the same depth. Propagation is linear and the array is
+// symmetric about x = 0, so the pair (-d, +d) is the file plus itself with the elements reversed.
+// For each method: FWHM of the absorber at x = 0, the dip between the two targets of each pair
+// (pair_dip on the envelope maximum over +-lambda in depth), and the separations where the dip
+// first exceeds 0.1 % (Sparrow) and 19 %, by linear interpolation between the simulated
+// separations. Rows of every pair go to --pairs, the summary to --out.
+int cmd_pa_twopoint(const Args& a) {
+    namespace fs = std::filesystem;
+    const fs::path dir = get(a, "dir", "data/kwave_pa");
+    std::vector<std::string> methods = split(get(a, "methods", "all"), ',');
+    if (methods.size() == 1 && methods[0] == "all") methods = available_methods();
+    BeamformParams bp;
+    bp.f_number = std::stod(get(a, "fnum", "1.5"));
+    const double ray = std::stod(get(a, "rayleigh", "0.19"));
+
+    std::vector<std::pair<double, Acquisition>> files;
+    for (const auto& f : fs::directory_iterator(dir))
+        if (f.path().extension() == ".h5") {
+            Acquisition acq = io::read_acquisition(f.path().string());
+            if (acq.mode != Mode::Photoacoustic || acq.point_x.size() != 1)
+                throw std::runtime_error(f.path().string() + ": expected one photoacoustic absorber");
+            files.emplace_back(acq.point_x[0], std::move(acq));
+        }
+    std::sort(files.begin(), files.end(), [](const auto& l, const auto& r) { return l.first < r.first; });
+    if (files.empty() || std::abs(files.front().first) > 1e-9)
+        throw std::runtime_error("pa-twopoint: need a file with the absorber at x = 0");
+    const double z0 = files.front().second.point_z[0];
+    const double lambda = files.front().second.wavelength();
+
+    auto mirrored_pair = [](const Acquisition& one) {
+        Acquisition p = one;
+        const std::size_t ne = one.n_elem;
+        for (std::size_t e = 0; e < ne; ++e) {
+            const float* src = one.channel(0, ne - 1 - e);
+            float* dst = p.channel(0, e);
+            for (std::size_t k = 0; k < one.n_samp; ++k) dst[k] += src[k];
+        }
+        p.point_x = {-one.point_x[0], one.point_x[0]};
+        p.point_z = {one.point_z[0], one.point_z[0]};
+        return p;
+    };
+    // Lateral profile through z0 (envelope maximum over +-lambda in depth per column).
+    auto profile = [&](const Acquisition& acq, const Combiner& comb, double half, std::vector<double>& xg,
+                       std::size_t* peaks) {
+        const Grid g = Grid::uniform(-half, half, lambda / 40, z0 - 2e-3, z0 + 2e-3, lambda / 16);
+        const Image env = detect(beamform(acq, g, comb, bp), comb);
+        if (peaks) *peaks = count_peaks(env, g, -(half - 1.5e-3) - lambda / 2, half - 1.5e-3 + lambda / 2, z0 - lambda, z0 + lambda, 0.5);
+        std::vector<double> p(g.nx(), 0.0);
+        for (std::size_t ix = 0; ix < g.nx(); ++ix)
+            for (std::size_t iz = 0; iz < g.nz(); ++iz)
+                if (std::abs(g.z[iz] - z0) <= lambda) p[ix] = std::max(p[ix], static_cast<double>(env.at(ix, iz)));
+        xg = g.x;
+        return p;
+    };
+    // First separation where the dip exceeds `level`, interpolated linearly between pairs.
+    auto crossing = [](const std::vector<double>& s, const std::vector<double>& d, double level) {
+        for (std::size_t i = 0; i < s.size(); ++i)
+            if (d[i] > level) {
+                if (i == 0) return s[0];
+                return s[i - 1] + (level - d[i - 1]) / (d[i] - d[i - 1]) * (s[i] - s[i - 1]);
+            }
+        return std::numeric_limits<double>::quiet_NaN();
+    };
+
+    std::ofstream pairs(get(a, "pairs", "pa_pairs.csv"));
+    pairs << "method,separation_mm,dip,peaks\n";
+    std::ofstream out(get(a, "out", "pa_twopoint.csv"));
+    out << "method,z_mm,fwhm_lat_mm,sparrow_mm,dip19_mm,dip19_over_fwhm,single_target_lobe_dip\n";
+    std::cout << files.size() << " absorber positions, depth " << z0 * 1e3 << " mm, f-number " << bp.f_number << "\n";
+    for (const auto& m : methods) {
+        const auto comb = make_combiner(m);
+        std::vector<double> xg;
+        const auto p1 = profile(files.front().second, *comb, 1.5e-3, xg, nullptr);
+        const auto pk = static_cast<std::size_t>(std::max_element(p1.begin(), p1.end()) - p1.begin());
+        const double fw = profile_width(p1, pk, xg[1] - xg[0], 0.5);
+        const double self_dip = lobe_dip(p1, pk);
+        std::vector<double> sep, dips;
+        for (std::size_t i = 1; i < files.size(); ++i) {
+            const double s = 2.0 * files[i].first;
+            std::size_t peaks = 0;
+            const auto p = profile(mirrored_pair(files[i].second), *comb, 1.5e-3 + s / 2, xg, &peaks);
+            const double d = pair_dip(p, xg, s);
+            sep.push_back(s);
+            dips.push_back(d);
+            pairs << m << ',' << json_num(s * 1e3) << ',' << json_num(d) << ',' << peaks << '\n';
+        }
+        const double nan = std::numeric_limits<double>::quiet_NaN();
+        const double sparrow = self_dip < 1e-3 ? crossing(sep, dips, 1e-3) : nan;
+        const double d19 = crossing(sep, dips, ray);
+        out << m << ',' << json_num(z0 * 1e3) << ',' << json_num(fw * 1e3) << ',' << json_num(sparrow * 1e3) << ','
+            << json_num(d19 * 1e3) << ',' << json_num(d19 / fw) << ',' << json_num(self_dip) << '\n';
+        std::cout << "  " << m << ": FWHM " << fw * 1e3 << " mm, Sparrow " << sparrow * 1e3 << " mm, "
+                  << ray * 100 << " % dip " << d19 * 1e3 << " mm\n" << std::flush;
     }
     return 0;
 }
@@ -842,7 +951,7 @@ int cmd_doppler(const Args& a) {
 
 int main(int argc, char** argv) {
     if (argc < 2) {
-        std::cerr << "usage: usbf simulate|run|gpu|bmode|doppler|noise|sparrow|ablation|fixedpoint|export-vectors [--options]\n";
+        std::cerr << "usage: usbf simulate|run|gpu|bmode|doppler|noise|sparrow|pa-twopoint|ablation|fixedpoint|export-vectors [--options]\n";
         return 2;
     }
     try {
@@ -856,6 +965,7 @@ int main(int argc, char** argv) {
         if (cmd == "fixedpoint") return cmd_fixedpoint(a);
         if (cmd == "noise") return cmd_noise(a);
         if (cmd == "sparrow") return cmd_sparrow(a);
+        if (cmd == "pa-twopoint") return cmd_pa_twopoint(a);
         if (cmd == "ablation") return cmd_ablation(a);
         if (cmd == "export-vectors") return cmd_export_vectors(a);
         std::cerr << "unknown command: " << cmd << "\n";

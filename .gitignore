@@ -3,3 +3,4 @@ data/*.h5
 /results/
 *.asv
 __pycache__/
+data/**/*.h5
