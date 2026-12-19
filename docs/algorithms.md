@@ -116,7 +116,7 @@ incoherent ones.
   * **F-DMAS** band-passes the beamformed RF around 2 f0 to remove it: FWHM 0.66 mm, CNR 2.88,
     gCNR 0.96.
 
-## 5. Adaptive beamforming: MV and EIGMV
+## 5. Adaptive beamforming: MV, EIGMV and GSC
 
 Instead of a fixed window, MV (Capon; Synnevåg et al. 2007; Prakash eq. 9) chooses per pixel the
 weights that minimise the output power while keeping unit gain on the pixel:
@@ -146,6 +146,11 @@ Results here:
   (about one pulse length). This fixes the speckle (gCNR 0.73 → 0.94, CNR 1.50 → 2.74) and keeps
   a 6× narrower main lobe than DAS (0.143 mm). It is EIGMV's speckle quality without the
   eigen-decomposition (~50× DAS against ~160×). [adaptive.md](adaptive.md#temporal-averaging-mv_iq_ta)
+* **GSC** (Griffiths & Jim 1982; Prakash eq. 12) writes MV as a fixed DAS path minus an
+  adaptive path. A blocking matrix (Bᵀa = 0) removes the focus signal, and a Wiener filter
+  predicts the DAS output from what is left. For the same covariance it gives exactly MV's
+  weights: images equal to −253 dB at 1.1–1.2× the cost. It is the form used for LMS and hardware
+  adaptation. [adaptive.md](adaptive.md#generalized-sidelobe-canceller-gsc-eq-12)
 * MV is the least noise-robust method: its gCNR falls below 0.5 already at −0.3 dB channel SNR,
   because the covariance of one pixel is mostly noise. [adaptive.md](adaptive.md)
 

@@ -1,6 +1,6 @@
-# Adaptive beamformers: MV and EIGMV
+# Adaptive beamformers: MV, EIGMV and GSC
 
-`src/combiners.cpp` (`mv`, `mv_iq`, `mv_iq_ta`, `eigmv`), `src/linalg.cpp` (Cholesky, symmetric eigen-decomposition).
+`src/combiners.cpp` (`mv`, `mv_iq`, `mv_iq_ta`, `eigmv`, `gsc`), `src/linalg.cpp` (Cholesky, symmetric eigen-decomposition).
 
 ## Minimum variance (Capon), Prakash et al. eq. 9
 
@@ -28,6 +28,43 @@ components, which raise the background in MV, are removed.
 The eigen-decomposition (Householder tridiagonalisation + implicit QR with Wilkinson shifts) is
 written from scratch in `src/linalg.cpp` so that the library has no linear-algebra dependency;
 `tests/test_linalg.cpp` checks reconstruction, orthonormality and a rank-one case.
+
+## Generalized sidelobe canceller (GSC), eq. 12
+
+The GSC (Griffiths & Jim 1982) solves the same constrained problem as MV in two paths:
+
+    w = w_q − B w_a,   w_q = a / L,   w_a = (Bᵀ R B)⁻¹ Bᵀ R w_q
+
+* **Fixed path.** w_q is the quiescent beamformer: plain DAS of the subarray. It already
+  satisfies the constraint wᵀ a = 1.
+* **Blocking matrix.** The columns of B are orthogonal to a (Bᵀ a = 0), so the focus signal
+  cannot reach the adaptive path. Here B holds first differences, e_i − e_(i+1): neighbouring
+  delayed channels subtracted, which cancels anything that arrives in phase from the focus.
+* **Adaptive path.** w_a is the unconstrained Wiener filter that predicts the DAS output from
+  the blocked channels. Subtracting the prediction removes interference and sidelobe energy.
+  No constraint is needed there, so an FPGA or a streaming implementation can adapt it with LMS
+  instead of solving a constrained system.
+
+The same R (subarray averaging and diagonal loading) is used as for MV. With any full-rank B whose
+columns span the null space of aᵀ, the result is exactly the MV weight vector. The code therefore
+checks two implementations of one answer:
+
+* **C++ GSC vs C++ MV:** on random channels with 8–64 elements, the outputs agree to 1e-5 relative
+  (float output; test `GeneralizedSidelobeCanceller.EqualsMinimumVariancePerPixel`).
+* **Images:** on the Field II points the two images agree to −253 dB. On the cysts they are bit
+  for bit the same. FWHM, SBR, CNR and gCNR are identical to MV's.
+* **Independent NumPy check** (`scripts/validate/methods_check.py`, method `gsc`): it uses an
+  orthonormal null-space basis from `scipy.linalg.null_space` instead of the difference matrix.
+  On random data it agrees with the NumPy MV to 7e-14 relative, so the result does not depend on
+  the choice of B. Against the C++ image the agreement is the same as for MV.
+* **Cost:** 1.09–1.19× MV in the same run (Field II cysts 1.58 vs 1.45 s, points 2.26 vs 1.90
+  s). Forming Bᵀ R B and Bᵀ R w_q costs O(L²) on top of a Cholesky of size L − 1.
+
+**What this means for the comparison with Prakash et al.** Their Table 2 lists GSC among the
+noise-tolerant methods and MV among the poor ones. For the same covariance and loading the two
+cannot differ, so the difference in their study must come from settings: GSC adapted
+iteratively, other loading or averaging, or a different subarray length. Their paper does not give
+these settings. Here GSC has exactly MV's noise behaviour (gCNR below 0.5 at −0.3 dB channel SNR).
 
 ## MV on the analytic signal (`mv_iq`)
 
@@ -115,6 +152,9 @@ Unit test `MinimumVariance.ResolvesTwoPointsThatDasMerges`: two points 0.5 mm ap
 with EIGMV.
 
 ## References
+
+- L. J. Griffiths, C. W. Jim, "An alternative approach to linearly constrained adaptive beamforming,"
+  *IEEE Trans. Antennas Propag.* 30(1), 27–34 (1982), doi:10.1109/TAP.1982.1142739.
 
 - J.-F. Synnevåg, A. Austeng, S. Holm, "Adaptive beamforming applied to medical ultrasound imaging,"
   *IEEE Trans. Ultrason. Ferroelectr. Freq. Control* 54(8), 1606–1613 (2007), doi:10.1109/TUFFC.2007.431.

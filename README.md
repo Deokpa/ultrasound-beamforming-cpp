@@ -73,7 +73,7 @@ cmake -S . -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build --parallel
 | ✅ | Colour/power Doppler: regression clutter filter, Kasai and Loupas 2-D autocorrelation | – |
 | ✅ | MV and EIGMV (subarray averaging, diagonal loading, signal-subspace projection); MV on the analytic signal (`mv_iq`) and with temporal averaging (`mv_iq_ta`) | 9, 10, 21, 22 |
 | ✅ | SLSC (short-lag spatial coherence, axial kernel across depth tiles) | 11 |
-| 🔜 | GSC | 12 |
+| ✅ | GSC (generalized sidelobe canceller, Griffiths & Jim 1982; equals MV for the same covariance, [details](docs/adaptive.md#generalized-sidelobe-canceller-gsc-eq-12)) | 12 |
 | ✅ | Fourier-domain (Stolt f-k migration for steered plane waves, Garcia 2013) | 14 |
 | ✅ | UBP (universal back-projection, photoacoustic mode; Xu & Wang 2005, [details](docs/ubp.md)) | 6 |
 | 🔜 | TR (time reversal, photoacoustic mode, needs k-Wave) | 13 |
@@ -89,7 +89,7 @@ apodization → 57.5 dB SQNR. Details: [docs/fixed_point.md](docs/fixed_point.md
 ## Validation
 
 Every combiner was re-implemented independently in NumPy from its paper's equations: lateral
-FWHM agrees with the C++ images to within 0.003 mm for all 16 combiners. DAS matches first-principles
+FWHM agrees with the C++ images to within 0.003 mm for all 17 combiners. DAS matches first-principles
 predictions: axial FWHM 0.223 mm vs a raw pulse width of 0.226 mm, and lateral 0.86 mm vs
 0.93 mm from the effective aperture. The relative effects agree with Matrone 2015 (F-DMAS),
 Lediju 2011 (SLSC) and the SBR and noise rankings of Prakash 2024.
@@ -184,6 +184,7 @@ Full numbers: [docs/benchmarks.md](docs/benchmarks.md).
 | MV (I/Q) | 0.115 | 0.252 | 56.9 | 1.50 | 0.73 | 7.73 |
 | MV (I/Q, TA) | 0.143 | 0.240 | 72.9 | 2.74 | 0.94 | 11.68 |
 | EIGMV | 0.223 | 0.141 | 126.2 | 2.85 | 0.94 | 38.94 |
+| GSC | 0.222 | 0.135 | 40.0 | 1.61 | 0.76 | 2.26 |
 | SLSC | 1.950 | 1.786 | 72.3 | 10.11 | 1.00 | 0.82 |
 <!-- results-table:end -->
 
@@ -202,6 +203,10 @@ Observations so far:
   runs on this noisy VM). MV on the analytic signal with temporal averaging (R averaged over 17
   depth rows, Synnevåg et al. 2009) gets the same gCNR (0.94, CNR 2.74) with a lateral FWHM of
   0.14 mm, at ~50× DAS, because it needs no eigen-decomposition. Details: [docs/adaptive.md](docs/adaptive.md#temporal-averaging-mv_iq_ta).
+  The generalized sidelobe canceller (GSC) splits the same constrained problem into a fixed DAS
+  path and an adaptive path that cancels what the blocked channels predict. For the same
+  covariance it is the MV solution: its images equal MV's to −253 dB (points) and bit for bit
+  (cysts), at 1.1–1.2× MV's time in the same run ([docs/adaptive.md](docs/adaptive.md#generalized-sidelobe-canceller-gsc-eq-12)).
 * SLSC images coherence instead of amplitude: cysts become black (CNR 10.1 vs 3.0 for DAS,
   gCNR 1.00) and channel noise is suppressed (synthetic cyst at 0 dB channel SNR: gCNR 0.75 vs
   0.50), but a point target is 2.3× wider because every echo of a single scatterer is coherent.
@@ -410,6 +415,9 @@ code (`src/combiners.cpp`) refer to Table 1 / Section 2.3 of [1].
 23. M. Xu, L. V. Wang, "Universal back-projection algorithm for photoacoustic computed tomography,"
    *Phys. Rev. E* 71, 016706 (2005).
    [doi:10.1103/PhysRevE.71.016706](https://doi.org/10.1103/PhysRevE.71.016706) — universal back-projection (`ubp`).
+24. L. J. Griffiths, C. W. Jim, "An alternative approach to linearly constrained adaptive beamforming,"
+   *IEEE Trans. Antennas Propag.* 30(1), 27–34 (1982).
+   [doi:10.1109/TAP.1982.1142739](https://doi.org/10.1109/TAP.1982.1142739) — generalized sidelobe canceller (`gsc`).
 
 The papers are cited, not redistributed: no PDF, figure or text from them is included in this
 repository. All figures here are produced by this code.

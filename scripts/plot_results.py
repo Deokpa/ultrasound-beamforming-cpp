@@ -22,7 +22,7 @@ import numpy as np  # noqa: E402
 
 LABELS = {
     "das": "DAS", "das_cf": "DAS+CF", "das_gcf": "DAS+GCF", "das_jcf": "DAS+JCF", "das_pcf": "DAS+PCF", "das_scf": "DAS+SCF", "das_snrd": "DAS+SNRD", "pdas": "pDAS (p=2)",
-    "pdas3": "pDAS (p=3)", "dmas": "DMAS", "fdmas": "F-DMAS", "mv": "MV", "mv_iq": "MV (I/Q)", "mv_iq_ta": "MV (I/Q, TA)", "eigmv": "EIGMV", "slsc": "SLSC",
+    "pdas3": "pDAS (p=3)", "dmas": "DMAS", "fdmas": "F-DMAS", "mv": "MV", "mv_iq": "MV (I/Q)", "mv_iq_ta": "MV (I/Q, TA)", "eigmv": "EIGMV", "gsc": "GSC", "slsc": "SLSC",
 }
 TABLE_BEGIN, TABLE_END = "<!-- results-table:begin -->", "<!-- results-table:end -->"
 
