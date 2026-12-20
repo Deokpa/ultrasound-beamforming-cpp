@@ -76,7 +76,7 @@ cmake -S . -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build --parallel
 | ✅ | GSC (generalized sidelobe canceller, Griffiths & Jim 1982; equals MV for the same covariance, [details](docs/adaptive.md#generalized-sidelobe-canceller-gsc-eq-12)) | 12 |
 | ✅ | Fourier-domain (Stolt f-k migration for steered plane waves, Garcia 2013) | 14 |
 | ✅ | UBP (universal back-projection, photoacoustic mode; Xu & Wang 2005, [details](docs/ubp.md)) | 6 |
-| 🔜 | TR (time reversal, photoacoustic mode, needs k-Wave) | 13 |
+| 🔜 | TR (time reversal, photoacoustic mode): k-Wave script and evaluation pipeline in place, results pending the desktop run ([details](docs/tr.md)) | 6, 25 |
 
 ## Fixed-point model (FPGA golden reference)
 
@@ -428,6 +428,9 @@ code (`src/combiners.cpp`) refer to Table 1 / Section 2.3 of [1].
 24. L. J. Griffiths, C. W. Jim, "An alternative approach to linearly constrained adaptive beamforming,"
    *IEEE Trans. Antennas Propag.* 30(1), 27–34 (1982).
    [doi:10.1109/TAP.1982.1142739](https://doi.org/10.1109/TAP.1982.1142739) — generalized sidelobe canceller (`gsc`).
+25. M. Xu, L. V. Wang, "Time reversal and its application to tomography with diffracting sources,"
+   *Phys. Rev. Lett.* 92, 033902 (2004).
+   [doi:10.1103/PhysRevLett.92.033902](https://doi.org/10.1103/PhysRevLett.92.033902) — time reversal ([docs/tr.md](docs/tr.md)).
 
 The papers are cited, not redistributed: no PDF, figure or text from them is included in this
 repository. All figures here are produced by this code.
