@@ -384,7 +384,7 @@ int cmd_noise(const Args& a) {
     }
 
     std::ofstream csv(out);
-    csv << "method,snr_db,seed,points_found,fwhm_lat_mm,fwhm_ax_mm,sbr,floor_db,cnr,gcnr,contrast_db\n";
+    csv << "method,snr_db,seed,points_found,fwhm_lat_mm,fwhm_ax_mm,sbr,floor_db,cnr,gcnr,contrast_db,point_gcnr\n";
     std::cout << "grid " << grid.nx() << " x " << grid.nz() << ", " << methods.size() << " methods, "
               << snrs.size() << " SNRs x " << n_seeds << " seeds\n";
     for (double snr : snrs) {
@@ -393,15 +393,18 @@ int cmd_noise(const Args& a) {
             Acquisition acq = clean;
             if (std::isfinite(snr)) add_awgn(acq, snr, 1000 + static_cast<std::uint64_t>(seed));
             for (const auto& m : methods) {
-                const auto comb = make_combiner(m);
-                Image env = detect(beamform(acq, grid, *comb, bp), *comb);
+                Image env = method_envelope(m, acq, grid, bp);
                 const float mx = *std::max_element(env.data.begin(), env.data.end());
                 for (auto& v : env.data) v /= (mx > 0 ? mx : 1.0f);
                 const Image db = log_compress(env, dr);
 
-                double lat = 0, ax = 0, sb = 0;
+                double lat = 0, ax = 0, sb = 0, pg = 0;
                 int found = 0;
                 for (std::size_t i = 0; i < acq.point_x.size(); ++i) {
+                    // Detectability of the point, independent of how the method maps amplitude:
+                    // gCNR between a 0.5 mm disc at the true position and the 1.5-2.5 mm annulus.
+                    pg += gcnr(sample_disc(env, grid, acq.point_x[i], acq.point_z[i], 0.5e-3),
+                               sample_annulus(env, grid, acq.point_x[i], acq.point_z[i], 1.5e-3, 2.5e-3));
                     const auto r = measure_psf(env, grid, acq.point_x[i], acq.point_z[i], 1e-3);
                     // A point counts as found only if its peak stands 6 dB above the local background.
                     const auto bgv = sample_annulus(env, grid, r.peak_x, r.peak_z, 1.5e-3, 2.5e-3);
@@ -430,7 +433,8 @@ int cmd_noise(const Args& a) {
                     << ',' << (found ? json_num(lat / found * 1e3) : "") << ','
                     << (found ? json_num(ax / found * 1e3) : "") << ',' << (found ? json_num(sb / found) : "") << ','
                     << (bg.empty() ? "" : json_num(floor_db)) << ',' << (nc > 0 ? json_num(c_sum / nc) : "") << ','
-                    << (nc > 0 ? json_num(g_sum / nc) : "") << ',' << (nc > 0 ? json_num(k_sum / nc) : "") << '\n';
+                    << (nc > 0 ? json_num(g_sum / nc) : "") << ',' << (nc > 0 ? json_num(k_sum / nc) : "") << ','
+                    << (acq.point_x.empty() ? "" : json_num(pg / static_cast<double>(acq.point_x.size()))) << '\n';
             }
             std::cout << "  SNR " << snr << " dB, seed " << seed << " done\n" << std::flush;
         }
