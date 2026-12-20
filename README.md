@@ -117,6 +117,10 @@ evaluated with `usbf pa-twopoint`). The ranking does not flip there either: DAS 
 1.12 mm, CF 0.95, F-DMAS 0.64, MV 0.32 and MV (I/Q) 0.25 mm. The remaining differences from Prakash
 are their in-vitro tube sources, their MV settings and how Sparrow is read off measured images, so
 the disagreement stays open. Details: [docs/validation.md](docs/validation.md#31-two-point-resolution-sparrow-study).
+On the same k-Wave data, Prakash's ratings for side lobes (SBR) and noise tolerance mostly hold:
+F-DMAS and pDAS have the highest SBR, DAS and MV the lowest, and SLSC, DMAS and pDAS stay usable to
+the lowest SNR, while MV and EIGMV fail first. A summary table and a figure of the 0.6 mm pair are
+in [docs/validation.md](docs/validation.md#prakash-table-2-in-their-own-modality-k-wave-pa-summary).
 
 Parameter ablation after Perrot 2021 ([docs/ablation.md](docs/ablation.md)) checks the delays and
 looks for the best settings.

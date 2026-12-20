@@ -391,6 +391,32 @@ the pulse-echo case. MV (I/Q) has 1–2 at every separation.
   which are not fully specified, and how they read the Sparrow limit off measured images. These
   cannot be reproduced without their data, so the disagreement is documented, not resolved.
 
+#### Prakash Table 2 in their own modality (k-Wave PA summary)
+
+The same k-Wave absorber data, read the way Prakash et al. rate methods: side-lobe level (SBR,
+noise-free single absorber), two-point resolution (19 % dip) and noise tolerance (channel SNR at
+which point gCNR falls below 0.5). Sources: [results/noise_kwave_pa.csv](results/noise_kwave_pa.csv)
+(SBR and noise) and the table above (19 % dip).
+
+| Prakash rating | Their methods | k-Wave PA here | Agree? |
+|---|---|---|---|
+| Highest SBR | pDAS, DMAS | F-DMAS 5226, SNRD 1060, CF 928, pDAS3 799, GCF 598, pDAS 584 | Yes (their DMAS is band-passed, i.e. our F-DMAS) |
+| Lowest SBR | DAS, MV, EIGMV, SLSC | MV 19, MV (I/Q) 25, DMAS (unfiltered) 35, UBP 41, BP 42, DAS 51; EIGMV 250; SLSC has no peak on clean data | Yes for DAS and MV. EIGMV is mid-table here |
+| Best resolution | DAS, UBP, pDAS | MV (I/Q) 0.25, MV 0.32, UBP 0.39 mm … DAS 1.12 mm | Yes for UBP (best non-adaptive). **No** for DAS and MV, as in §3.1 |
+| Most noise tolerant | pDAS, DMAS, SLSC | SLSC −36.5, DMAS −34.4, F-DMAS −34.1, pDAS3 −32.8 dB | Yes |
+| Least noise tolerant | DAS, MV, EIGMV, TR | MV (I/Q) −6.7, UBP −11.8, MV −15.9, EIGMV −24.5, DAS −27.4 dB | Yes for MV and EIGMV. UBP's ramp-like filter amplifies noise. TR not implemented |
+
+Two of their five ratings hold in full, two hold for most methods, and resolution holds only for
+UBP. The figure shows why the resolution rating differs: at 0.6 mm DAS and SLSC show one blob,
+while UBP, BP and MV (I/Q) show two spots. Real-valued MV breaks the pair into several maxima.
+
+![Two k-Wave PA absorbers 0.6 mm apart, 11 methods](results/kwave_pa_pair_0p6.png)
+
+*Two 0.1 mm absorbers at x = ±0.3 mm, 27.5 mm deep (k-Wave, mirrored pair), 40 dB display,
+f# 1.5 except UBP and BP (all elements). SLSC is white because coherence is not defined where
+there is no signal. Last panel: lateral profiles, maximum over ±0.15 mm in depth. Made with
+`scripts/plot_pa_pair.py`.*
+
 ### 3.2 PICMUS simulation benchmark
 
 PICMUS (Liebgott et al. 2016) is the standard plane-wave benchmark: an L11-4v-like probe (128
