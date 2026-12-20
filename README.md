@@ -256,6 +256,12 @@ weights. Coherence weighting (CF, F-DMAS) gains only 1–2 dB in gCNR but keeps 
 around point targets 20–35 dB below DAS. JCF has the lowest floor of all (−112 dB) yet loses the
 cyst 1.4 dB before DAS: suppressing empty regions is not the same as separating speckle from a
 noisy cyst.
+
+Repeated on a k-Wave photoacoustic absorber, the setting of Prakash et al., with the point gCNR
+(absorber disc vs surrounding annulus) as the metric. SLSC (−36.5 dB), DMAS/F-DMAS (−34) and pDAS
+p = 3 (−33) again lead, and DAS sits at −27.4. MV (−15.9) and EIGMV (−24.5) are worse than DAS, as
+Prakash reports. UBP is the least noise-tolerant non-adaptive method (−11.8 dB): its t ∂p/∂t
+ramp filter amplifies white noise.
 Details, figure and full tables: [docs/noise.md](docs/noise.md).
 
 Metrics: lateral/axial FWHM of point targets, SBR (mean in a 0.5 mm disc / std in a 1.5–2.5 mm

@@ -88,6 +88,72 @@ Caveat: at −20 dB and below, the lateral FWHM of several nonlinear methods *sh
 on the flanks of the main lobe more than at its peak, and SBR has dropped to 3–5, so the points
 are barely visible. Read FWHM only down to about −10 dB.
 
+## Photoacoustic sources (k-Wave), the setting of Prakash et al.
+
+Prakash et al. rank noise tolerance on photoacoustic (PA) data. The sweep above is pulse-echo, so
+it was repeated on a PA source: the k-Wave absorber at x = 0, 27.5 mm depth, from
+[validation.md §3.1](validation.md#photoacoustic-sources-k-wave). The settings were 17 methods,
+channel SNR from 20 to −40 dB, and 3 noise realisations per level:
+
+```bash
+M=das,das_cf,das_gcf,das_pcf,das_scf,das_snrd,pdas,pdas3,dmas,fdmas,mv,mv_iq,mv_iq_ta,eigmv,slsc,ubp,bp
+./build/usbf noise --in data/kwave_pa/pa_x0000um.h5 --out docs/results/noise_kwave_pa.csv \
+    --snr inf,20,10,0,-10,-20,-30,-40 --seeds 3 --methods $M
+```
+
+The run took 8 minutes on 4 cores. The data are in
+[results/noise_kwave_pa.csv](results/noise_kwave_pa.csv).
+
+There is one target and no speckle, so the metric is **point gCNR**: the histogram overlap of the
+envelope in a 0.5 mm disc at the true absorber position and in the annulus 1.5–2.5 mm around it.
+Like the cyst gCNR it does not depend on how a method maps amplitude. 1 means the absorber stands
+clear of the background, 0 means it cannot be told from noise. The channel SNR averages over the
+whole record, and a single absorber fills little of it. The nominal SNRs are therefore far lower
+than in the pulse-echo study, so compare the order of the methods, not the dB values across the
+two studies. Across realisations the standard deviation of point gCNR is at most 0.06.
+
+| Method | Clean | 0 dB | −10 dB | −20 dB | −30 dB | SNR where point gCNR < 0.5 |
+|---|---|---|---|---|---|---|
+| SLSC | 0.87 | 0.99 | 0.96 | 0.88 | 0.72 | −36.5 dB |
+| DMAS (no band-pass) | 0.97 | 0.98 | 0.97 | 0.96 | 0.69 | −34.4 dB |
+| F-DMAS | 1.00 | 1.00 | 1.00 | 0.91 | 0.63 | −34.1 dB |
+| pDAS (p = 3) | 0.98 | 0.98 | 0.95 | 0.83 | 0.58 | −32.8 dB |
+| DAS+SCF | 0.92 | 0.95 | 0.93 | 0.83 | 0.56 | −32.4 dB |
+| DAS+SNRD | 0.98 | 0.97 | 0.96 | 0.84 | 0.57 | −32.4 dB |
+| DAS+CF | 0.98 | 0.96 | 0.90 | 0.77 | 0.54 | −31.6 dB |
+| DAS+GCF | 0.93 | 0.96 | 0.89 | 0.74 | 0.53 | −31.1 dB |
+| DAS+PCF | 0.91 | 0.96 | 0.89 | 0.72 | 0.50 | −29.8 dB |
+| pDAS (p = 2) | 0.96 | 0.93 | 0.85 | 0.69 | 0.49 | −29.4 dB |
+| DAS | 0.87 | 0.81 | 0.77 | 0.65 | 0.45 | −27.4 dB |
+| EIGMV | 0.94 | 0.71 | 0.66 | 0.57 | 0.41 | −24.5 dB |
+| BP (solid angle, no filter) | 0.90 | 0.88 | 0.81 | 0.58 | 0.37 | −23.6 dB |
+| MV | 0.77 | 0.65 | 0.59 | 0.44 | 0.32 | −15.9 dB |
+| MV (I/Q, TA) | 0.90 | 0.79 | 0.58 | 0.40 | 0.34 | −14.6 dB |
+| UBP | 0.94 | 0.87 | 0.53 | 0.35 | 0.26 | −11.8 dB |
+| MV (I/Q) | 0.79 | 0.62 | 0.44 | 0.29 | 0.27 | −6.7 dB |
+
+GSC equals MV for the same covariance ([adaptive.md](adaptive.md#generalized-sidelobe-canceller-gsc-eq-12)),
+so it is not run separately. SLSC's clean value is below 1 because, without noise, the coherence
+of the empty background is undefined and noisy. Its point is not "found" there by the 6 dB test.
+
+How this compares with Prakash et al. Their Table 2 rates pDAS, DMAS, SLSC, GSC and FD as
+noise-tolerant, and DAS, MV, EIGMV and TR as poor.
+
+* **Agrees:** SLSC, DMAS/F-DMAS and pDAS (p = 3) are the most noise-tolerant here, 5–9 dB better
+  than DAS. MV and EIGMV are worse than DAS, MV by 11.5 dB. The coherence factors (CF, SCF, SNRD)
+  sit between, 4–5 dB better than DAS.
+* **Differs:** DAS is in the middle here, not at the bottom. GSC cannot be better than MV with the
+  same covariance (above). pDAS with p = 2 gains only 2 dB.
+* **UBP is the least noise-tolerant non-adaptive method (−11.8 dB, 15.6 dB worse than DAS).** The
+  t ∂p/∂t term is a ramp filter. It amplifies white noise in proportion to frequency, and at 0 dB
+  the noise floor is already 4 dB above DAS (−40.2 vs −44.5 dB). Without the filter (BP) the
+  tolerance is close to DAS (−23.6 dB). This is the cost of UBP's sharper images
+  ([ubp.md](ubp.md)).
+* **MV on the analytic signal is the least tolerant of all (−6.7 dB).** Its Hermitian covariance
+  is estimated from the same single snapshot with twice the real unknowns. A likely reason (not
+  tested separately) is that noise dominates that estimate sooner. Temporal averaging
+  (`mv_iq_ta`) recovers 8 dB, as more snapshots would predict.
+
 ## Tests
 
 * `Noise.AddAwgnReachesTheRequestedSnr`: the measured SNR is within 0.1 dB of the request at 20,
