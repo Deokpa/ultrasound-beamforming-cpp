@@ -76,7 +76,7 @@ cmake -S . -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build --parallel
 | ✅ | GSC (generalized sidelobe canceller, Griffiths & Jim 1982; equals MV for the same covariance, [details](docs/adaptive.md#generalized-sidelobe-canceller-gsc-eq-12)) | 12 |
 | ✅ | Fourier-domain (Stolt f-k migration for steered plane waves, Garcia 2013) | 14 |
 | ✅ | UBP (universal back-projection, photoacoustic mode; Xu & Wang 2005, [details](docs/ubp.md)) | 6 |
-| 🔜 | TR (time reversal, photoacoustic mode): k-Wave script and evaluation pipeline in place, results pending the desktop run ([details](docs/tr.md)) | 6, 25 |
+| ✅ | TR (time reversal, photoacoustic mode; k-Wave, measured with the C++ metric definitions; Xu & Wang 2004, [details](docs/tr.md)) | 13 |
 
 ## Fixed-point model (FPGA golden reference)
 
@@ -119,7 +119,9 @@ are their in-vitro tube sources, their MV settings and how Sparrow is read off m
 the disagreement stays open. Details: [docs/validation.md](docs/validation.md#31-two-point-resolution-sparrow-study).
 On the same k-Wave data, Prakash's ratings for side lobes (SBR) and noise tolerance mostly hold:
 F-DMAS and pDAS have the highest SBR, DAS and MV the lowest, and SLSC, DMAS and pDAS stay usable to
-the lowest SNR, while MV and EIGMV fail first. A summary table and a figure of the 0.6 mm pair are
+the lowest SNR, while MV and EIGMV fail first. Time reversal (k-Wave, [docs/tr.md](docs/tr.md))
+behaves like full-aperture back-projection: two absorbers separate at 0.43 mm, and point gCNR
+falls below 0.5 at −24.4 dB channel SNR, 3 dB before DAS. A summary table and a figure of the 0.6 mm pair are
 in [docs/validation.md](docs/validation.md#prakash-table-2-in-their-own-modality-k-wave-pa-summary).
 
 Parameter ablation after Perrot 2021 ([docs/ablation.md](docs/ablation.md)) checks the delays and

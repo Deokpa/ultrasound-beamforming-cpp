@@ -126,6 +126,7 @@ two studies. Across realisations the standard deviation of point gCNR is at most
 | pDAS (p = 2) | 0.96 | 0.93 | 0.85 | 0.69 | 0.49 | −29.4 dB |
 | DAS | 0.87 | 0.81 | 0.77 | 0.65 | 0.45 | −27.4 dB |
 | EIGMV | 0.94 | 0.71 | 0.66 | 0.57 | 0.41 | −24.5 dB |
+| TR (k-Wave time reversal, [tr.md](tr.md)) | 0.93 | 0.92 | 0.89 | 0.61 | 0.36 | −24.4 dB |
 | BP (solid angle, no filter) | 0.90 | 0.88 | 0.81 | 0.58 | 0.37 | −23.6 dB |
 | MV | 0.77 | 0.65 | 0.59 | 0.44 | 0.32 | −15.9 dB |
 | MV (I/Q, TA) | 0.90 | 0.79 | 0.58 | 0.40 | 0.34 | −14.6 dB |

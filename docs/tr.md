@@ -6,7 +6,8 @@ reversibility of the lossless wave equation the field refocuses on the sources, 
 the end of the playback is the image (Xu & Wang 2004, doi:10.1103/PhysRevLett.92.033902).
 
 TR needs a full-wave solver, so it is not part of the C++ library: the images are made with
-k-Wave and measured in Python with the same definitions as the C++ commands.
+k-Wave and measured in Python with the same definitions as the C++ commands. With TR, all ten
+reconstructions of Prakash et al. are covered.
 
 ## Pipeline
 
@@ -50,8 +51,38 @@ computed in NumPy on the same 50 µm grid as the k-Wave output. The C++ `bp` val
   realisations (NumPy's generator, not `std::mt19937_64`) and the log-histogram range, which is
   set by the faintest pixel.
 
+## Where the images come from
+
+`scripts/kwave_pa_tr.py` is a k-wave-python port of the MATLAB script, run with its NumPy solver
+on four CPU cores. Each TR image takes about 8 minutes, and the 16 images take about 35 minutes,
+with no MATLAB or GPU.
+
+* The port was checked first. Its forward simulation of the x = 0 absorber matches the MATLAB
+  file's channel data to −76 dB of the peak (`--check-forward`).
+* The image of every absorber peaks at its true position on the 50 µm grid.
+
 ## Results
 
-Pending: the k-Wave TR runs need the desktop GPU. The table rows (19 % dip, SBR, noise
-breakdown) will be added to [validation.md](validation.md#prakash-table-2-in-their-own-modality-k-wave-pa-summary)
-when they are in.
+k-Wave PA absorbers at 27.5 mm, L7-4-like array, noise-free unless stated. The values come from
+[results/kwave_pa_tr_twopoint.csv](results/kwave_pa_tr_twopoint.csv),
+[results/kwave_pa_tr_pairs.csv](results/kwave_pa_tr_pairs.csv) and
+[results/kwave_pa_tr_noise.csv](results/kwave_pa_tr_noise.csv). The other methods are the
+C++ values from validation.md §3.1 and noise.md.
+
+| | TR | BP (no filter) | UBP | DAS, all elements | DAS f# 1.5 |
+|---|---|---|---|---|---|
+| Lateral FWHM | 0.373 mm | 0.388 mm | 0.339 mm | 0.356 mm | 1.026 mm |
+| 19 % dip separation | 0.427 mm | 0.436 mm | 0.385 mm | 0.410 mm | 1.122 mm |
+| SBR (clean) | 36 | 42 | 41 | – | 51 |
+| SNR at point gCNR < 0.5 | −24.4 dB | −23.6 dB | −11.8 dB | – | −27.4 dB |
+
+* **TR behaves like full-aperture back-projection.** In a homogeneous, lossless medium TR is the
+  adjoint of the forward operator. It weights each element by the field it radiates, not by a
+  solid angle, but it uses the same delays and the same aperture. Its resolution and noise
+  tolerance are within 0.015 mm and 1 dB of BP (the pipeline's own BP gives −22.9 dB, so TR is
+  about 1.5 dB better on equal terms).
+* **Against Prakash et al.** They rate TR among the least noise-tolerant (with DAS, MV, EIGMV).
+  Here TR fails 3 dB before DAS, but 8.5 dB after MV and 12.6 dB after UBP, so it is poor next
+  to the coherence methods (SLSC −36.5 dB) but not the worst. That matches their grouping only
+  loosely. Its SBR (36) is among the lowest, with MV, DMAS and DAS.
+* The pair images show two maxima from 0.4 mm on, with no break-up.
