@@ -2,30 +2,47 @@
 
 [![CI](https://github.com/Deokpa/ultrasound-beamforming-cpp/actions/workflows/ci.yml/badge.svg)](https://github.com/Deokpa/ultrasound-beamforming-cpp/actions/workflows/ci.yml)
 
-C++20 implementations of the linear-array reconstruction (beamforming) algorithms compared by
-Prakash, Manwar & Avanaki, *"Evaluation of 10 current image reconstruction algorithms for linear
-array photoacoustic imaging"* (J. Biophotonics 2024), moved from photoacoustics to **plane-wave
-ultrasound** and evaluated on Field II simulations under identical conditions. The DAS baseline
-follows Perrot et al., *"So you think you can DAS?"* (Ultrasonics 2021).
+C++20 beamformers for plane-wave ultrasound and photoacoustics, from DAS to adaptive and
+coherence-based methods. Each one is checked against an independent implementation and against
+the papers it comes from. It is also the golden reference for an FPGA beamformer. The method set
+follows Prakash, Manwar & Avanaki, J. Biophotonics 2024 (ten reconstruction algorithms for
+photoacoustic imaging); the DAS baseline follows Perrot et al., Ultrasonics 2021.
 
-## At a glance
+## Key results
 
-* **17 reconstruction methods, one delay engine.** DAS, six coherence factors (CF, GCF, PCF, SCF,
-  SNRD, JCF), pDAS, DMAS/F-DMAS, MV (on RF, on the analytic signal, and with temporal averaging)/EIGMV, SLSC and Stolt f-k migration. Every method sees the same
-  delayed data, so the comparison isolates the combining step.
-* **Checked, not just implemented.**
-  * Every combiner is re-implemented independently in NumPy from its paper. Lateral FWHM agrees
-    with C++ within 0.003 mm.
-  * DAS matches first-principles resolution.
-  * Where the results differ from a paper (MV two-point resolution, the JCF gCNR gain),
-    the difference is listed as an open item, not hidden. See [validation.md](docs/validation.md).
-* **Measured speed-ups.** DAS runs 8.3× faster than the naive v0 engine: 48 ms per 128 × 1024
-  frame on 4 cores. The steps are delay tables, cache tiling and AVX2 gathers. OpenMP scales
-  3.9–4.2× on 4 cores. Every kernel is tested against v0 and timed in the same run.
-* **FPGA golden reference.** A bit-accurate fixed-point DAS exports RTL test vectors. A bit-width
-  study shows that delay resolution, not ADC width, limits accuracy.
-* **Complete imaging chain.** B-mode display (TGC, log compression, scan conversion) and colour
-  Doppler (wall filter, Kasai and Loupas estimators).
+1. **Correct, and shown to be.** 17 beamformers share one delay engine, plus time reversal in
+   k-Wave. Every one is re-implemented independently in NumPy from its paper, and lateral FWHM
+   agrees within 0.003 mm. On the PICMUS benchmark, DAS gives 0.56 / 0.42 mm lateral / axial
+   resolution against the published 0.56 / 0.40 mm.
+2. **Fast, with every step measured.** Delay tables, cache tiling and AVX2 gathers make DAS
+   8.3× faster than the naive engine (48 ms per frame on 4 cores). CUDA on an RTX 4060 is 24×
+   faster than that AVX2 CPU code, and matches its image to −82 dB or better.
+3. **Paper results reproduced, and the disagreements explained.** Prakash's rankings for side
+   lobes and noise tolerance are reproduced. Their resolution ranking (DAS above MV) is not.
+   The repository traces why (real-valued MV images break up; MV on the analytic signal does
+   not) and shows the ranking holds on k-Wave photoacoustic data too
+   ([validation.md](docs/validation.md)).
+
+Also included: a bit-accurate fixed-point DAS that exports RTL test vectors for the FPGA, and a
+B-mode and colour Doppler chain.
+
+![DAS, F-DMAS, MV and SLSC on Field II point targets and an anechoic cyst](docs/results/hero.png)
+
+*Four of the 17 methods on Field II data. Adaptive MV narrows a point 6× compared with DAS;
+SLSC makes the cyst black (gCNR 1.00) but widens points. Every method:
+[point targets](docs/results/fieldii_points.png), [cysts](docs/results/fieldii_cyst.png).*
+
+| DAS engine | Hardware, frame | Time per frame | Speed-up |
+|---|---|---|---|
+| v0: naive, per-sample delays | 4-core cloud VM, 128 × 1024 px, 11 tx | 333–366 ms | 1.0× |
+| v1: delay tables | same | 110 ms | 3.0× |
+| v2: + depth tiles (streamed channel reads) | same | 65 ms | 5.7× |
+| v3: + AVX2 gathers | same | 48 ms | 8.3× |
+| v3: AVX2 CPU | i5-12400F, 383 × 2223 px, 11 tx | 115 ms | 1.0× |
+| v5: CUDA, FP32 | RTX 4060, same frame | 4.8 ms | 24× over v3 |
+
+Each speed-up is measured against the row it is compared with, in the same run. Details:
+[benchmarks.md](docs/benchmarks.md), [gpu.md](docs/gpu.md).
 
 | I want to… | Read |
 |---|---|
