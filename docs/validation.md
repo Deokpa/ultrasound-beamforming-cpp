@@ -368,6 +368,7 @@ Separation (mm) at which the dip reaches 19 %, PA sources at 27.5 mm, f# 1.5, no
 | SLSC | > 1.2 | 1.183 | 0.752 |
 | UBP (all elements; [ubp.md](ubp.md)) | 0.385 | 0.359 | – |
 | DAS, all elements | 0.410 | 0.363 | – |
+| TR (k-Wave time reversal; [tr.md](tr.md)) | 0.427 | – | – |
 
 \* Real-valued MV: the pair images break up into 3–8 maxima (`peaks` in the pairs CSV), as in
 the pulse-echo case. MV (I/Q) has 1–2 at every separation.
@@ -401,10 +402,10 @@ which point gCNR falls below 0.5). Sources: [results/noise_kwave_pa.csv](results
 | Prakash rating | Their methods | k-Wave PA here | Agree? |
 |---|---|---|---|
 | Highest SBR | pDAS, DMAS | F-DMAS 5226, SNRD 1060, CF 928, pDAS3 799, GCF 598, pDAS 584 | Yes (their DMAS is band-passed, i.e. our F-DMAS) |
-| Lowest SBR | DAS, MV, EIGMV, SLSC | MV 19, MV (I/Q) 25, DMAS (unfiltered) 35, UBP 41, BP 42, DAS 51; EIGMV 250; SLSC has no peak on clean data | Yes for DAS and MV. EIGMV is mid-table here |
+| Lowest SBR | DAS, MV, EIGMV, SLSC | MV 19, MV (I/Q) 25, DMAS (unfiltered) 35, TR 36, UBP 41, BP 42, DAS 51; EIGMV 250; SLSC has no peak on clean data | Yes for DAS and MV. EIGMV is mid-table here |
 | Best resolution | DAS, UBP, pDAS | MV (I/Q) 0.25, MV 0.32, UBP 0.39 mm … DAS 1.12 mm | Yes for UBP (best non-adaptive). **No** for DAS and MV, as in §3.1 |
 | Most noise tolerant | pDAS, DMAS, SLSC | SLSC −36.5, DMAS −34.4, F-DMAS −34.1, pDAS3 −32.8 dB | Yes |
-| Least noise tolerant | DAS, MV, EIGMV, TR | MV (I/Q) −6.7, UBP −11.8, MV −15.9, EIGMV −24.5, DAS −27.4 dB | Yes for MV and EIGMV. UBP's ramp-like filter amplifies noise. TR not implemented |
+| Least noise tolerant | DAS, MV, EIGMV, TR | MV (I/Q) −6.7, UBP −11.8, MV −15.9, TR −24.4, EIGMV −24.5, DAS −27.4 dB | Yes for MV and EIGMV; TR and DAS are below the coherence methods but not at the bottom. UBP's ramp-like filter amplifies noise |
 
 Two of their five ratings hold in full, two hold for most methods, and resolution holds only for
 UBP. The figure shows why the resolution rating differs: at 0.6 mm DAS and SLSC show one blob,
@@ -496,7 +497,7 @@ arXiv:2012.00151, Table I (PICMUS simulation, 1 and 75 transmits; the table stat
 | Photoacoustic mode on Prakash's geometry (L7-4, 27.5 mm, k-Wave) | Done (§3.1, k-Wave PA): the ranking does not flip. MV (I/Q) separates two absorbers at 0.25 mm, UBP at 0.39 mm, DAS at 1.12 mm. UBP checked against NumPy (−65 to −110 dB) | Prakash's in-vitro data (extended tube sources) to test the remaining difference |
 | Stolt f-k migration (Garcia 2013) vs DAS, independent NumPy implementation | Done, [fkmig.md](fkmig.md): NumPy vs C++ −40 dB, peaks within 18 µm of DAS. The CNR gap was mostly missing apodization: with the same Hann f# 1.5 window, CNR 2.93 vs 3.04 and gCNR 0.960 vs 0.962, comparable as in the paper; beyond f# ~1 the ERM approximation leaves f-k behind DAS | – |
 | JCF gCNR gain (Khetan & Mertz 2025) | Angles and a simulated aberrating layer tested, [jcf.md](jcf.md#aberration-near-field-phase-screen): with the paper's 75 angles over ±24°, JCF beats DAS in every realisation and the gain grows with aberration (+0.011 → +0.030 mean at 50 ns RMS, at most +0.063), while CF loses; the direction matches the paper, the size is smaller | Data with reverberation clutter (PICMUS in vivo or experimental) |
-| Time reversal (Prakash eq. 13), the last of their methods | k-Wave script and evaluation pipeline in place, [tr.md](tr.md); the pipeline reproduces the C++ `bp` resolution and SBR exactly | The k-Wave TR runs on the desktop GPU |
+| Time reversal (Prakash eq. 13), the last of their methods | Done, [tr.md](tr.md): k-Wave TR (k-wave-python, forward model matches the MATLAB data to −76 dB). 19 % dip 0.427 mm, SBR 36, noise breakdown −24.4 dB, close to full-aperture back-projection | – |
 | f-number and speed-of-sound ablation (Perrot 2021) | Done, [ablation.md](ablation.md): best c = simulated 1540 m/s for DAS, CF and MV; f-number optimum depends on the method | – |
 
 ## References

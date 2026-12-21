@@ -26,7 +26,8 @@ function kwave_pa_tr(indir, outdir, opts)
 %   /rf_power  P of the input rf (noise file: absent)
 %   /phantom/point_x, /phantom/point_z  copied from the input
 %
-% Requires k-Wave 1.4 on the path.
+% Requires k-Wave 1.4 on the path. scripts/kwave_pa_tr.py does the same with k-wave-python
+% (no MATLAB or GPU needed); the images in docs/results/kwave_pa_tr_* were made with it.
 
 if nargin < 3, opts = struct(); end
 o = defaults(opts);
@@ -69,9 +70,10 @@ for k = 1:numel(files)
     if abs(h5read(in, '/fs') - fs) > 1e-6 * fs
         error('%s: fs %.6g differs from the rebuilt grid (%.6g)', in, h5read(in, '/fs'), fs);
     end
-    i0 = round(-h5read(in, '/t0') * fs);            % samples before t = 0 (impulse centre)
-    sig = rf(i0 + 1:min(i0 + Nt, size(rf, 1)), :);
-    sig(end + 1:Nt, :) = 0;
+    % Forward time axis: t0 = -lag (receive impulse centre) is a half-integer number of samples,
+    % so the data are resampled with a cubic spline (as scripts/kwave_pa_tr.py does).
+    t_rf = h5read(in, '/t0') + (0:size(rf, 1) - 1).' / fs;
+    sig = interp1(t_rf, rf, (0:Nt - 1).' / fs, 'spline', 0);
     tic;
     img = time_reverse(kgrid, medium, karray, source, sensor, sig, rows, cols, args);
     out = fullfile(outdir, strrep(files(k).name, 'pa_', 'tr_'));
