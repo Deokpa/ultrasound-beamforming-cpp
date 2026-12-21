@@ -392,6 +392,47 @@ the pulse-echo case. MV (I/Q) has 1–2 at every separation.
   which are not fully specified, and how they read the Sparrow limit off measured images. These
   cannot be reproduced without their data, so the disagreement is documented, not resolved.
 
+#### Grid check: 50 µm vs 25 µm k-Wave grid
+
+The k-Wave data above use a 50 µm grid: 15 MHz at most, about six points per wavelength at
+5.2 MHz. To see whether the grid biases the comparison, three absorber positions (x = 0, 0.2 and
+0.3 mm, giving pairs 0.4 and 0.6 mm apart) were simulated again at 25 µm.
+
+* **How.** `scripts/kwave_pa_forward.py` is a k-wave-python port of `kwave_pa_twopoint.m`
+  (NumPy solver, 49 min per position on one core). At 50 µm it reproduces the MATLAB file to
+  −76 dB.
+* **The two runs differ in more than the grid.** A disc of radius 1 px at 50 µm spans 150 µm; the
+  closest disc at 25 µm (radius 2 px) spans 125 µm. A smaller absorber emits more high-frequency
+  energy, so this is a combined sensitivity check of grid and discrete source size.
+* **Data.** [results/kwave_pa_grid.csv](results/kwave_pa_grid.csv), from `usbf pa-twopoint` and
+  `usbf noise --snr inf` on both sets.
+
+| Method | FWHM 50 → 25 µm (mm) | SBR 50 → 25 µm | Dip at 0.4 mm | Dip at 0.6 mm |
+|---|---|---|---|---|
+| DAS | 1.029 → 0.931 | 51 → 62 | 0 → 0 | 0 → 0 |
+| DAS+CF | 0.692 → 0.627 | 928 → 1070 | 0 → 0 | 0 → 0 |
+| DAS+SCF | 0.368 → 0.441 | 410 → 390 | 0.10 → 0.07 | 0.50 → 0.70 |
+| pDAS (p = 2) | 0.651 → 0.589 | 584 → 609 | 0.00 → 0.01 | 0.01 → 0.07 |
+| DMAS | 0.693 → 0.629 | 35 → 36 | 0 → 0 | 0 → 0.02 |
+| F-DMAS | 0.711 → 0.660 | 5226 → 6050 | 0.03 → 0.04 | 0.10 → 0.16 |
+| MV | 0.118 → 0.113 | 19 → 21 | 0.59 → 0.66 | 0.44 → 0.55 |
+| MV (I/Q) | 0.107 → 0.108 | 25 → 25 | 0.72 → 0.78 | 0.79 → 0.77 |
+| MV (I/Q, TA) | 0.112 → 0.114 | 32 → 34 | 0.48 → 0.51 | 0.62 → 0.62 |
+| EIGMV | 0.120 → 0.115 | 250 → 251 | 0.57 → 0.64 | 0.44 → 0.51 |
+| UBP | 0.339 → 0.313 | 41 → 42 | 0.22 → 0.37 | 0.87 → 0.90 |
+| BP | 0.387 → 0.355 | 42 → 42 | 0.08 → 0.18 | 0.66 → 0.78 |
+
+* **Linear and coherence-weighted methods narrow by 7–10 %** at 25 µm (DAS 1.03 → 0.93 mm,
+  UBP 0.34 → 0.31 mm). SCF is the exception: it widens (0.37 → 0.44 mm). This is the size expected from the extra bandwidth of the smaller source.
+  The MV family is within 5 %, because its width is set by the adaptive weights, not the band.
+* **The order of the methods does not change.** The MV family stays at 0.11 mm and DAS stays
+  widest. The only swaps are between near-equal neighbours: MV and MV (I/Q, TA) by FWHM, and
+  BP and SCF.
+* **Effect on the two-point table above.** The 50 µm separations are slightly pessimistic for
+  the linear methods, by up to about 10 %. Every conclusion drawn from it still holds: MV (I/Q)
+  ahead of UBP, and UBP ahead of DAS by a factor of about 3. SCF's dip at 0.6 mm moves most
+  (0.50 → 0.70), because its weight is a sign count and is sensitive to the waveform.
+
 #### Prakash Table 2 in their own modality (k-Wave PA summary)
 
 The same k-Wave absorber data, read the way Prakash et al. rate methods: side-lobe level (SBR,
@@ -494,7 +535,7 @@ arXiv:2012.00151, Table I (PICMUS simulation, 1 and 75 transmits; the table stat
 |---|---|---|
 | PICMUS benchmark data (in-silico resolution and contrast phantoms) with published DAS reference values | Done (§3.2): DAS lateral/axial FWHM 0.76/0.41 mm at 1 transmit and 0.56/0.42 mm at 75, against published 0.74–0.82/0.40 and 0.56/0.40; peaks within 0.04 mm laterally; method rankings as on the Field II data | PICMUS experimental and in vivo data (not tried yet) |
 | Two-point resolution at other depths, with noise, and with non-coherent targets | Done (§3.1): depth and noise do not change the ranking; relative target phase changes the amplitude methods' results 2.7–8×. MV's 0.034 mm at 90° was an artefact of real-valued MV (the image breaks up into 8 maxima, NumPy gives the same); MV on the analytic signal (`mv_iq`) gives 2 clean maxima and 0.135 mm | Done for PA point sources (k-Wave, next row): ranking unchanged |
-| Photoacoustic mode on Prakash's geometry (L7-4, 27.5 mm, k-Wave) | Done (§3.1, k-Wave PA): the ranking does not flip. MV (I/Q) separates two absorbers at 0.25 mm, UBP at 0.39 mm, DAS at 1.12 mm. UBP checked against NumPy (−65 to −110 dB) | Prakash's in-vitro data (extended tube sources) to test the remaining difference |
+| Photoacoustic mode on Prakash's geometry (L7-4, 27.5 mm, k-Wave) | Done (§3.1, k-Wave PA): the ranking does not flip. MV (I/Q) separates two absorbers at 0.25 mm, UBP at 0.39 mm, DAS at 1.12 mm. UBP checked against NumPy (−65 to −110 dB). Grid check at 25 µm: linear methods 7–10 % narrower, MV family within 5 %, same order | Prakash's in-vitro data (extended tube sources) to test the remaining difference |
 | Stolt f-k migration (Garcia 2013) vs DAS, independent NumPy implementation | Done, [fkmig.md](fkmig.md): NumPy vs C++ −40 dB, peaks within 18 µm of DAS. The CNR gap was mostly missing apodization: with the same Hann f# 1.5 window, CNR 2.93 vs 3.04 and gCNR 0.960 vs 0.962, comparable as in the paper; beyond f# ~1 the ERM approximation leaves f-k behind DAS | – |
 | JCF gCNR gain (Khetan & Mertz 2025) | Angles and a simulated aberrating layer tested, [jcf.md](jcf.md#aberration-near-field-phase-screen): with the paper's 75 angles over ±24°, JCF beats DAS in every realisation and the gain grows with aberration (+0.011 → +0.030 mean at 50 ns RMS, at most +0.063), while CF loses; the direction matches the paper, the size is smaller | Data with reverberation clutter (PICMUS in vivo or experimental) |
 | Time reversal (Prakash eq. 13), the last of their methods | Done, [tr.md](tr.md): k-Wave TR (k-wave-python, forward model matches the MATLAB data to −76 dB). 19 % dip 0.427 mm, SBR 36, noise breakdown −24.4 dB, close to full-aperture back-projection | – |
