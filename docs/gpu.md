@@ -98,3 +98,24 @@ Data: [results/gpu_rtx4060_points.csv](results/gpu_rtx4060_points.csv),
 Earlier measurement of the same kernel in a separate benchmark program: RTX 4060, 128 × 1024 pixels,
 11 transmits, 0.80 ms (FP32) and 0.72 ms (FP16). Scaled by the pixel count (6.5×), that is
 5.2 ms, consistent with the 4.8 ms above.
+
+## B-mode demo (probe sweep)
+
+`usbf demo` makes the animation for the README. A 78 mm long speckle phantom (5 scatterers/mm²)
+with five anechoic cysts, one inclusion 12 dB brighter than the speckle and six point targets slides
+under the 128-element array by 0.5 mm per frame (60 frames by default). Each frame is simulated
+with 11 plane waves (−10° to 10°), beamformed by the CUDA DAS and, in the same process, by the CPU
+DAS (v3), then turned into a B-mode image on the CPU (envelope, log compression with a fixed
+reference taken from frame 0, 55 dB, scan conversion to 0.1 mm pixels).
+
+```sh
+build-gpu/usbf demo --out results/demo              # frames/frame_NNN.pgm + demo.csv
+python3 scripts/make_demo_gif.py results/demo docs/results/demo.gif
+```
+
+`demo.csv` has one row per frame: simulation time (CPU, several frames in parallel; not part of the
+imaging pipeline), CPU DAS time, GPU upload and kernel time (CUDA events, median of 5 launches
+after 3 warm-up launches), the CPU post-processing time and the largest GPU−CPU difference. The GIF
+prints each frame's own numbers under the image; its playback speed is a display choice, not the
+measured frame rate. Without a GPU the command runs the host emulation of the kernel and leaves the
+GPU columns empty (CI runs it that way on 2 frames).

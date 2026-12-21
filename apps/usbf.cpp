@@ -13,6 +13,9 @@
 //                 [--fnums 0.5:0.1:3.0] [--cs 1460:10:1620] [--width 0.25e-3]
 //                                                      f-number / speed-of-sound sweep (Perrot 2021)
 //   usbf gpu --in data.h5 [--out gpu.csv] [--reps 20]  CUDA DAS (FP32/FP16) vs the CPU DAS: time, error
+//   usbf demo --out dir [--frames 60] [--step 0.5e-3] [--angles -10:2:10] [--density 5] [--fp16] [--no-cpu]
+//                                                      probe sweep over a long phantom: one B-mode PGM per
+//                                                      frame + per-frame CPU / GPU timing (demo.csv)
 //   usbf fixedpoint --in data.h5 [--out table.md]      bit-width sweep of the fixed-point DAS
 //   usbf export-vectors --out dir                      FPGA test vectors for a small synthetic case
 //   usbf bmode --in data.h5 --out img.pgm [--method das] [--tgc-alpha 0.5] [--tgc 10:0,30:6]
@@ -45,6 +48,7 @@
 #include <map>
 #include <numbers>
 #include <sstream>
+#include <thread>
 #include <string>
 #include <vector>
 
@@ -346,6 +350,141 @@ int cmd_gpu(const Args& a) {
         std::ofstream(a.at("out")) << csv.str();
         std::cout << "wrote " << a.at("out") << "\n";
     }
+    return 0;
+}
+
+// A probe sweep for the README animation. A long speckle phantom with anechoic cysts, one bright
+// inclusion and point targets slides under the array by --step per frame. Every frame is simulated
+// (CPU, threads over frames, not timed as part of the pipeline), then beamformed by the GPU DAS when
+// there is a device (else its host emulation) and, unless --no-cpu, by the CPU DAS (v3) for the
+// timing comparison. Envelope, log compression and scan conversion run on the CPU and are timed.
+int cmd_demo(const Args& a) {
+    const std::filesystem::path out = get(a, "out", "results/demo");
+    std::filesystem::create_directories(out / "frames");
+    const int n_frames = std::stoi(get(a, "frames", "60"));
+    const double step = std::stod(get(a, "step", "0.5e-3"));
+    const double density = std::stod(get(a, "density", "5"));
+    const bool fp16 = a.count("fp16") > 0;
+    const bool with_cpu = a.count("no-cpu") == 0;
+    const double dr = std::stod(get(a, "dr", "55"));
+
+    SimParams sp;
+    sp.angles_deg = parse_range(get(a, "angles", "-10:2:10"));
+    sp.max_depth = 42e-3;
+    sp.seed = std::stoull(get(a, "seed", "7"));
+    const double half = 0.5 * static_cast<double>(sp.n_elem - 1) * sp.pitch;
+    const double sweep = step * (n_frames - 1);
+    const double x_lo = -half - 0.5 * sweep - 5e-3, x_hi = half + 0.5 * sweep + 5e-3;
+
+    // Phantom in its own frame; the probe centre moves from -sweep/2 to +sweep/2.
+    const std::vector<double> cx{-22e-3, -9e-3, 4e-3, 17e-3, 27e-3}, cz{16e-3, 30e-3, 18e-3, 31e-3, 13e-3},
+        cr{3e-3, 4e-3, 2e-3, 3e-3, 1.5e-3};
+    std::vector<Scatterer> phantom = cyst_phantom(x_lo, x_hi, 6e-3, 40e-3, density, cx, cz, cr, sp.seed);
+    const double inc_x = -1e-3, inc_z = 33e-3, inc_r = 2.5e-3;  // hyperechoic inclusion, +12 dB
+    for (auto& s : phantom)
+        if (std::hypot(s.x - inc_x, s.z - inc_z) < inc_r) s.amp *= 4.0;
+    for (auto [x, z] : std::vector<std::pair<double, double>>{
+             {-28e-3, 26e-3}, {-15e-3, 10e-3}, {-3e-3, 12e-3}, {10e-3, 9e-3}, {11e-3, 37e-3}, {22e-3, 22e-3}})
+        phantom.push_back({x, z, 40.0});
+
+    auto frame_scatterers = [&](int f) {
+        const double probe = -0.5 * sweep + step * f;
+        std::vector<Scatterer> v;
+        for (const auto& s : phantom)
+            if (std::abs(s.x - probe) < half + 4e-3) v.push_back({s.x - probe, s.z, s.amp});
+        return v;
+    };
+
+    BeamformParams bp;
+    bp.f_number = std::stod(get(a, "fnum", "1.5"));
+    const auto das = make_combiner("das");
+    const bool gpu = gpu_available();
+    const GpuStorage st = fp16 ? GpuStorage::FP16 : GpuStorage::FP32;
+    const LinearScanConverter sc(std::stod(get(a, "pixel", "0.1")) * 1e-3);
+    using clk = std::chrono::steady_clock;
+    auto ms_since = [](clk::time_point t0) {
+        return std::chrono::duration<double, std::milli>(clk::now() - t0).count();
+    };
+
+    std::ofstream csv(out / "demo.csv");
+    csv << "frame,probe_x_mm,n_scatterers,sim_ms,cpu_das_ms,gpu_upload_ms,gpu_kernel_ms,post_ms,max_err_db,device,"
+           "storage,nx,nz,n_tx,n_elem\n";
+    std::cout << "demo: " << n_frames << " frames, " << sp.angles_deg.size() << " transmits, device: "
+              << (gpu ? gpu_device_name() : std::string("none (host emulation, no GPU timing)")) << "\n";
+
+    const unsigned n_threads = std::max(1u, std::thread::hardware_concurrency());
+    float reference = 0.0f;  // envelope of frame 0's brightest pixel: fixed display reference, no flicker
+    for (int f0 = 0; f0 < n_frames; f0 += static_cast<int>(n_threads)) {
+        const int nb = std::min(static_cast<int>(n_threads), n_frames - f0);
+        std::vector<Acquisition> batch(nb);
+        std::vector<double> sim_ms(nb);
+        std::vector<std::size_t> n_sc(nb);
+        {
+            std::vector<std::thread> pool;
+            for (int i = 0; i < nb; ++i)
+                pool.emplace_back([&, i] {
+                    const auto t0 = clk::now();
+                    const auto s = frame_scatterers(f0 + i);
+                    n_sc[i] = s.size();
+                    batch[i] = simulate(s, sp);
+                    sim_ms[i] = ms_since(t0);
+                });
+            for (auto& t : pool) t.join();
+        }
+        for (int i = 0; i < nb; ++i) {
+            const int f = f0 + i;
+            const Acquisition& acq = batch[i];
+            const Grid grid = Grid::uniform(-half, half, acq.wavelength() / 3, 5e-3, 40e-3, acq.wavelength() / 16);
+            double cpu_ms = NAN, up_ms = NAN, k_ms = NAN, err = NAN;
+            Image cpu;
+            if (with_cpu) {
+                const auto t0 = clk::now();
+                cpu = beamform(acq, grid, *das, bp);
+                cpu_ms = ms_since(t0);
+            }
+            Image rf;
+            if (gpu) {
+                GpuRun run = beamform_das_gpu(acq, grid, bp, st, 5);
+                std::vector<double> k = run.kernel_ms;
+                std::sort(k.begin(), k.end());
+                k_ms = k[k.size() / 2];
+                up_ms = run.upload_ms;
+                rf = std::move(run.rf);
+            } else {
+                rf = beamform_das_gpu_emulated(acq, grid, bp, st);
+            }
+            if (with_cpu) {
+                float mx = 0.0f, diff = 0.0f;
+                for (std::size_t j = 0; j < cpu.data.size(); ++j) {
+                    mx = std::max(mx, std::abs(cpu.data[j]));
+                    diff = std::max(diff, std::abs(rf.data[j] - cpu.data[j]));
+                }
+                err = 20.0 * std::log10(std::max(diff, 1e-30f) / mx);
+            }
+            const auto t0 = clk::now();
+            Image env = envelope(rf);
+            if (f == 0) reference = *std::max_element(env.data.begin(), env.data.end());
+            for (auto& v : env.data) v /= reference;
+            BModeParams bm;
+            bm.dynamic_range_db = dr;
+            bm.normalize = false;
+            const DisplayImage disp = sc.convert(to_gray8(log_compress(env, bm), dr), grid);
+            const double post_ms = ms_since(t0);
+            char name[32];
+            std::snprintf(name, sizeof name, "frame_%03d.pgm", f);
+            write_pgm((out / "frames" / name).string(), disp);
+
+            const double probe_mm = (-0.5 * sweep + step * f) * 1e3;
+            csv << f << ',' << probe_mm << ',' << n_sc[i] << ',' << sim_ms[i] << ',' << cpu_ms << ',' << up_ms << ','
+                << k_ms << ',' << post_ms << ',' << err << ",\"" << (gpu ? gpu_device_name() : std::string("emulation"))
+                << "\"," << (fp16 ? "fp16" : "fp32") << ',' << grid.nx() << ',' << grid.nz() << ',' << acq.n_tx << ','
+                << acq.n_elem << '\n';
+            std::printf("frame %3d  probe %+6.1f mm  cpu %7.1f ms  gpu upload %6.2f + kernel %6.2f ms  post %6.1f ms"
+                        "  err %6.1f dB\n",
+                        f, probe_mm, cpu_ms, up_ms, k_ms, post_ms, err);
+        }
+    }
+    std::cout << "wrote " << (out / "frames").string() << " and " << (out / "demo.csv").string() << "\n";
     return 0;
 }
 
@@ -981,7 +1120,7 @@ int cmd_doppler(const Args& a) {
 
 int main(int argc, char** argv) {
     if (argc < 2) {
-        std::cerr << "usage: usbf simulate|run|gpu|bmode|doppler|noise|sparrow|pa-twopoint|ablation|fixedpoint|export-vectors [--options]\n";
+        std::cerr << "usage: usbf simulate|run|gpu|demo|bmode|doppler|noise|sparrow|pa-twopoint|ablation|fixedpoint|export-vectors [--options]\n";
         return 2;
     }
     try {
@@ -990,6 +1129,7 @@ int main(int argc, char** argv) {
         if (cmd == "simulate") return cmd_simulate(a);
         if (cmd == "run") return cmd_run(a);
         if (cmd == "gpu") return cmd_gpu(a);
+        if (cmd == "demo") return cmd_demo(a);
         if (cmd == "bmode") return cmd_bmode(a);
         if (cmd == "doppler") return cmd_doppler(a);
         if (cmd == "fixedpoint") return cmd_fixedpoint(a);
