@@ -65,9 +65,13 @@ jobs:
       - name: Install dependencies
         run: |
           sudo apt-get update && sudo apt-get install -y libhdf5-dev libgtest-dev libbenchmark-dev
-          pip install h5py numpy matplotlib
+          pip install h5py numpy matplotlib pillow
       - name: Simulate, beamform, evaluate, plot
         run: scripts/run_all.sh synth
+      - name: Demo smoke run (2 frames, GPU host emulation)
+        run: |
+          ./build/usbf demo --out demo --frames 2 --step 5e-3 --density 2 --angles -4:4:4
+          python3 scripts/make_demo_gif.py demo demo.gif
       - name: Export FPGA test vectors
         run: ./build/usbf export-vectors --out testvectors
       - uses: actions/upload-artifact@v4
