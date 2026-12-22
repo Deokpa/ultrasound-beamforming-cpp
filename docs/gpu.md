@@ -119,3 +119,29 @@ after 3 warm-up launches), the CPU post-processing time and the largest GPU−CP
 prints each frame's own numbers under the image; its playback speed is a display choice, not the
 measured frame rate. Without a GPU the command runs the host emulation of the kernel and leaves the
 GPU columns empty (CI runs it that way on 2 frames).
+
+### Measured on the desktop (RTX 4060, i5-12400F)
+
+Data: [results/demo_rtx4060.csv](results/demo_rtx4060.csv) (FP32, with the CPU comparison) and
+[results/demo_rtx4060_fp16.csv](results/demo_rtx4060_fp16.csv) (FP16, `--no-cpu`). 60 frames,
+384 × 1894 pixels, 11 transmits, 128 elements. Median over frames (range in brackets):
+
+| Step | FP32 [ms] | FP16 [ms] |
+|---|---|---|
+| CUDA DAS kernel | 3.82 (3.80–26.3) | 3.44 (3.39–37.1) |
+| Upload of the frame's RF | 4.07 (3.60–22.7) | 5.26 (4.63–59.9) |
+| Envelope + log + scan conversion (CPU) | 19.5 (17.6–24.9) | 22.3 (18.5–36.9) |
+| CPU DAS (v3, AVX2), same frame | 90.8 (84.8–146) | not run |
+| Largest GPU − CPU difference | −81.1 dB (−89.4 to −80.4) | not run |
+
+* **About 27 ms per frame from channel data to display image** (upload + kernel + CPU
+  post-processing; the copy of the image back to the host is not timed), about 36 frames/s. The
+  kernel is 24× faster than the CPU DAS, 11× counting the upload.
+* **The CPU post-processing is now the largest step** (about 70 % of the frame). An envelope
+  (Hilbert transform) and log compression on the GPU would be the next step, not done here.
+* **FP16 storage:** the kernel is 10 % faster on this larger grid, but the upload is 1.2 ms slower
+  (conversion to half precision on the device), so FP32 is as fast end to end. On the smaller Field
+  II grids above the kernel times were equal.
+* The slow outliers are the first frames (CUDA context and cache warm-up).
+* The simulation (about 10 s per frame on one thread, 12 frames at a time) is how the demo makes
+  its channel data and is not part of the imaging pipeline.

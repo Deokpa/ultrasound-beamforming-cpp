@@ -44,6 +44,15 @@ SLSC makes the cyst black (gCNR 1.00) but widens points. Every method:
 Each speed-up is measured against the row it is compared with, in the same run. Details:
 [benchmarks.md](docs/benchmarks.md), [gpu.md](docs/gpu.md).
 
+![Probe sweep over a simulated phantom, beamformed on an RTX 4060, with each frame's measured timings](docs/results/demo.gif)
+
+*A probe sweep over a simulated phantom (`usbf demo`, 60 frames, 384 × 1894 px, 11 plane waves).
+Each frame shows its own measured times. Median per frame on an RTX 4060 + i5-12400F: CUDA DAS
+3.8 ms, upload 4.1 ms, CPU envelope + log + scan conversion 19 ms, so about 27 ms (≈36 frames/s)
+from channel data to display image, not counting the image copy back (not timed). The same frame on
+the AVX2 CPU DAS takes 91 ms. GPU and CPU images agree to −80 dB or better. The GIF's playback speed
+is fixed and is not the measured frame rate. Per-frame data: [demo_rtx4060.csv](docs/results/demo_rtx4060.csv).*
+
 | I want to… | Read |
 |---|---|
 | understand what each method does and when to use it | [docs/algorithms.md](docs/algorithms.md) |
